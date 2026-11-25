@@ -37,9 +37,10 @@ SSH without a graphical session. See [Usage](usage/index.md) for all commands.
 The test environment uses Linux 7.0.14 TKG, QEMU 11.0.3, and a Windows 11
 VM with GPU passthrough and memory integrity (HVCI).
 
-The latest recorded console run reported one detection out of 84 checks.
-The installed KVM module did not include the hypercall patch.
-See [Roadmap](roadmap.md) for the test results.
+The latest recorded console run, after the QEMU ACPI/AML patches,
+reported one detection out of 83 checks: `firmware` and
+`kvm_interception` were not detected, and only `timing anomalies`
+remained. See [Roadmap](roadmap.md) for the test results.
 
 ## License
 
