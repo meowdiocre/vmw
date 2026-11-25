@@ -47,6 +47,10 @@ jobs:
 
   docs:
     runs-on: ubuntu-latest
+    env:
+      PAGES_ARTIFACT: github-pages-${{ github.run_attempt }}
+    outputs:
+      pages_artifact: ${{ env.PAGES_ARTIFACT }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -54,37 +58,29 @@ jobs:
           python-version: "3.12"
       - run: pip install mkdocs-material mkdocstrings[python]
       - run: mkdocs build --strict
+      - name: Upload Pages artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          name: ${{ env.PAGES_ARTIFACT }}
+          path: site
 
-  # Publish the built site to GitHub Pages. Only on pushes to main; PRs
-  # just build (the docs job above) without deploying. The job's own
-  # GITHUB_TOKEN enables and deploys Pages, so no repo admin step is
-  # needed - the first successful run turns Pages on (source: Actions).
   deploy-docs:
     needs: docs
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
-      contents: read
       pages: write
       id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - run: pip install mkdocs-material mkdocstrings[python]
-      - run: mkdocs build --strict
-      - uses: actions/configure-pages@v5
-        with:
-          enablement: true
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: site
       - id: deployment
-        uses: actions/deploy-pages@v4
+        uses: actions/deploy-pages@v5
+        with:
+          # Reuse the build job's artifact on deploy-only reruns.
+          artifact_name: ${{ needs.docs.outputs.pages_artifact }}
 
   build:
     runs-on: ubuntu-latest

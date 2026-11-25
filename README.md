@@ -48,6 +48,10 @@ the [latest lab results](docs/roadmap.md). It also explains what the
 [QEMU](docs/qemu/index.md), [firmware](docs/firmware/index.md), and
 [TPM](docs/tpm/index.md) changes do.
 
+The [CI workflow](.github/workflows/ci.yml) builds the docs on pull requests.
+It publishes the site to GitHub Pages only after a successful docs build from
+a push to `main`.
+
 ## Prerequisites
 
 - `git`, Python 3.11 or later, and `pip`. The install command above
