@@ -1,12 +1,11 @@
 # Identity strings
 
-`patch_ovmf()` in `steps/edk2.py` rewrites firmware identity strings
-with `sed`, using values read from the host. This keeps the firmware
-and QEMU's own ACPI tables reporting the same identity instead of
-disagreeing, and avoids shipping the stock `EDK II` vendor string,
-which is readable from the guest through the EFI system table.
+`_rewrite_metadata()` in `steps/edk2.py` copies firmware identity
+values from the host. The firmware and QEMU's ACPI tables then report
+the same identifiers. The guest can read the firmware vendor from the
+EFI system table, where stock firmware reports `EDK II`.
 
-| PCD | Value | Source |
+| PCD | Lab value | Source |
 |---|---|---|
 | `PcdFirmwareVendor` | `L"LENOVO"` | `/sys/class/dmi/id/bios_vendor` |
 | `PcdFirmwareVersionString` | `L"HHCN23WW"` | `bios_version` |
@@ -18,19 +17,17 @@ which is readable from the guest through the EFI system table.
 | `PcdAcpiDefaultCreatorId` | `0x49504341` | FADT offset 28 (`ACPI`) |
 | `PcdAcpiDefaultCreatorRevision` | `0x40000` | FADT offset 32 |
 
-`steps/qemu.py` writes the same OEM ID and table ID into QEMU's
-`aml-build.c`, so the firmware and the emulator report one identity.
+`steps/qemu.py` writes the same OEM ID and OEM table ID to `aml-build.c`.
 
 ## `PcdAcpiDefaultOemId` quoting
 
-The `sed` substitution matches `"INTEL "` including its quotes and
-must put the replacement back with quotes, since the field is a
-`VOID*` PCD:
+`PcdAcpiDefaultOemId` is a `VOID*` field and needs a quoted value.
+This `sed` example replaces `"INTEL "` with the host OEM ID and
+keeps the quotes:
 
 ```sed
 s@(PcdAcpiDefaultOemId)\|"INTEL "\|@\1|"'"$OEMID"'"|@
 ```
 
-`patch_ovmf()` also refuses to run when the host FADT read returns
-nothing or the OEM ID is not exactly 6 bytes, rather than writing an
-empty value into the firmware.
+`_rewrite_metadata()` stops if it cannot read the host FADT or the OEM
+ID is not exactly 6 bytes.

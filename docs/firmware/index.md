@@ -1,12 +1,12 @@
 # Firmware (EDK2 / OVMF)
 
-`patches/EDK2/AMD-edk2-stable202605.patch` and
-`patches/EDK2/Intel-edk2-stable202605.patch` change firmware identity
-values. `steps/edk2.py` clones EDK2, applies the patch, builds OVMF,
-and installs to `/opt/vmw/firmware/`.
+OVMF is the UEFI firmware that the guest boots. `steps/edk2.py`
+clones EDK2, applies the AMD or Intel patch, and builds OVMF.
+The patches are `patches/EDK2/AMD-edk2-stable202605.patch` and
+`patches/EDK2/Intel-edk2-stable202605.patch`.
 
-See also: [MEASURED_BOOT](measured-boot.md), [BOOT_LOGO](boot-logo.md),
-[identity strings](identity-strings.md).
+See [Measured boot](measured-boot.md), [Boot logo](boot-logo.md),
+and [Identity strings](identity-strings.md) for what the guest reads.
 
 ## Build
 
@@ -18,7 +18,7 @@ build -a X64 -p OvmfPkg/OvmfPkgX64.dsc -b RELEASE -t GCC -n 0 -s \
   --define TPM2_ENABLE=TRUE
 ```
 
-Matching domain XML:
+The domain XML enables System Management Mode (SMM) and a TPM 2.0 device:
 
 ```xml
 <features>
@@ -30,16 +30,16 @@ Matching domain XML:
 </tpm>
 ```
 
-The distro's `edk2-ovmf` package installs templates under
-`/usr/share/edk2/x64/`. `steps/edk2.py` builds firmware from source
-instead and installs it to `/opt/vmw/firmware/`, so the deployed
-image carries the patched identity values.
+The distribution's `edk2-ovmf` package puts templates in
+`/usr/share/edk2/x64/`. VMW builds its own image and installs it in
+`/opt/vmw/firmware/` so the guest uses the patched firmware.
 
 ## Boot logo BMP rules
 
-The EDK2 image decoder rejects a logo that fails these checks, so
-`steps/edk2.py` validates it before copying it in:
+`steps/edk2.py` checks a custom logo before it copies the file into EDK2.
+The file must meet these BMP requirements:
 
+- The header is at least 54 bytes.
 - Bytes `0`–`1` are `0x42 0x4D` (`BM`).
 - Bit depth is `1`, `4`, `8`, or `24`.
 - Compression is `0`.
@@ -50,16 +50,14 @@ Source:
 
 ## Secure Boot key enrollment
 
-`build_ovmf()` in `steps/edk2.py` reads this host's own EFI keys
-from `/sys/firmware/efi/efivars/`, writes them to JSON, and injects
-them into a raw `.fd` with `virt-fw-vars --set-json`. This matches
-the deployed firmware's Secure Boot keys to the host exactly.
+`_install_firmware()` in `steps/edk2.py` reads the host's EFI keys from
+`/sys/firmware/efi/efivars/` and writes them to JSON. It then copies
+the keys into the guest's `.fd` file with `virt-fw-vars --set-json`.
 
-Microsoft's published objects:
-[secureboot_objects](https://github.com/microsoft/secureboot_objects).
-`PreSignedObjects` holds PK/KEK/DB `.der` certificates.
-`PostSignedObjects` holds
-[`DBXUpdate.bin`](https://github.com/microsoft/secureboot_objects/blob/main/PostSignedObjects/DBX/amd64/DBXUpdate.bin).
+Microsoft's [secureboot_objects](https://github.com/microsoft/secureboot_objects)
+repository provides the published Secure Boot files. `PreSignedObjects`
+contains the PK, KEK, and DB `.der` certificates. `PostSignedObjects`
+contains [`DBXUpdate.bin`](https://github.com/microsoft/secureboot_objects/blob/main/PostSignedObjects/DBX/amd64/DBXUpdate.bin).
 
 EDK2's own enrollment app:
 [`EnrollDefaultKeys`](https://github.com/tianocore/edk2/tree/master/OvmfPkg#readme)
@@ -72,9 +70,9 @@ Tooling:
 
 ## "Last BIOS time: 0.0"
 
-Task Manager reports a zero BIOS time because stock OVMF omits the
-FPDT module. Add the FPDT DXE to the ACPI support section of
-`OvmfPkg/OvmfPkgX64.dsc`:
+Stock OVMF does not include the Firmware Performance Data Table (FPDT)
+module, so Task Manager shows a BIOS time of 0.0. To include the module,
+add this line to the ACPI section of `OvmfPkg/OvmfPkgX64.dsc`:
 
 ```
 MdeModulePkg/Universal/Acpi/FirmwarePerformanceDataTableDxe/FirmwarePerformanceDxe.inf
@@ -85,8 +83,8 @@ Implementation:
 
 ## MOR / MORLock
 
-Memory Overwrite Request control, expected on real Secure Boot
-systems:
+MOR stands for Memory Overwrite Request. These EDK2 references cover
+the request and its lock:
 
 - [OvmfPkg README, line 160](https://github.com/tianocore/edk2/blob/master/OvmfPkg/README#L160)
 - [`MemoryOverwriteControl`](https://github.com/tianocore/edk2/tree/master/SecurityPkg/Tcg/MemoryOverwriteControl)
@@ -99,8 +97,8 @@ systems:
 
 ## Boot order variable
 
-`VMMBootOrderNNNN` (`L"BootOrder%04x"`) is built in
-`OvmfPkg/Library/QemuBootOrderLib/QemuBootOrderLib.c`.
+`OvmfPkg/Library/QemuBootOrderLib/QemuBootOrderLib.c` builds
+`VMMBootOrderNNNN` with `L"BootOrder%04x"`.
 
 ## Specifications and GUIDs
 

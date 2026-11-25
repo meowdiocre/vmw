@@ -1,70 +1,62 @@
 # Manual scripts
 
-`resources/scripts/` holds standalone host- and guest-side scripts.
-`vmw` does not run these automatically; run each one by hand when its
-situation applies. `resources/scripts/Linux/SMBIOS.py` is the one
-exception — `steps/qemu.py` calls it directly to build `smbios.bin`.
+The scripts in `resources/scripts/` run on the Linux host or in the
+Windows guest. Run them by hand unless noted here. The QEMU build calls
+`resources/scripts/Linux/SMBIOS.py` from `steps/qemu.py` to create
+`smbios.bin`.
 
 ## Linux (host side)
 
 ### `vbios-dumper.sh`
 
-Dumps the GPU's video BIOS from sysfs: unbinds the current driver,
-enables the ROM read at `/sys/bus/pci/devices/<BDF>/rom`, copies it
-out, disables the ROM read, and rebinds the driver. The PCI address
-is hardcoded to `0000:01:00.0` at the top of the script — edit it to
-match your GPU (`lspci` shows the address). The dumped `.rom` file is
-what a passthrough profile points to when a card needs a vBIOS to
-avoid Code 43.
+Saves the GPU's video BIOS to a `.rom` file. The script detaches the GPU
+driver, enables reads at `/sys/bus/pci/devices/<BDF>/rom`, and copies
+the ROM. It then disables ROM reads and reattaches the driver.
+
+Run `lspci` to find your GPU's PCI address. Replace `0000:01:00.0` in
+the script with that address. If a GPU needs a video BIOS to avoid
+Code 43, point the passthrough profile to the saved file.
 
 ### `vbios-dumper-safe.sh`
 
-Same purpose as `vbios-dumper.sh`, hardened for laptop GPUs, which
-can hang on an unbind or a ROM read. It adds timeouts on both steps,
-checks the dump size before accepting it, rebinds the driver on any
-failure, and prints the file's first bytes so you can confirm the
-dump is a real VBIOS and not empty or truncated. Prefer this version
-on a laptop; use `vbios-dumper.sh` on a desktop where the plain
-version is faster.
+Use this version on laptops because a driver detach or ROM read can
+hang. The script sets timeouts for both steps and checks the file size.
+It reattaches the driver on failure and prints the first few bytes
+so you can check the dump. Use `vbios-dumper.sh` on a desktop.
 
 ### `evdev-auto.sh`
 
-Detects physical keyboard and mouse devices under
-`/dev/input/by-id/` and `/dev/input/by-path/`, deduplicates them by
-real path, and prints a libvirt `<input type="evdev">` block for
-each — for a single-GPU passthrough setup that switches keyboard and
-mouse into the guest with a hotkey (`shift-shift` by default). Paste
-the output into the domain XML's `<devices>` section.
+Finds keyboards and mice under `/dev/input/by-id/` and
+`/dev/input/by-path/`. The script uses real paths to remove duplicates
+and prints a libvirt `<input type="evdev">` block for each device.
+
+For a single-GPU passthrough setup, paste the blocks into the domain
+XML's `<devices>` section. The default `shift-shift` shortcut switches
+the keyboard and mouse to the guest.
 
 ### `arch_kernel_downgrade.sh`
 
 Installs Linux `6.10.arch1-2` and its headers from the Arch Linux
-Archive, pins the kernel package in `pacman.conf` with `IgnorePkg`
-so a routine `pacman -Syu` does not upgrade past it, rebuilds the
-initramfs, and reboots. Use this to roll back to a known-good kernel
-version when a newer one regresses a build or breaks guest boot. Edit
-the package version at the top of the script to target a different
-kernel release.
+Archive. The script adds `IgnorePkg` to `pacman.conf` so `pacman -Syu`
+does not upgrade the kernel. It then rebuilds the initramfs and reboots.
+
+Use this script to roll back a kernel that breaks a build or prevents
+the guest from booting. To select another release, edit the package
+version at the top of the script.
 
 ## Windows (guest side)
 
 ### `EDID_OVERRIDE.ps1`
 
-Run as Administrator inside the guest. Reads each connected
-monitor's real EDID over WMI, zeroes the manufacturer serial-number
-field and any monitor-serial-number descriptor block, recomputes the
-EDID checksum, and writes the modified EDID into that monitor's
-`EDID_OVERRIDE` registry key. Restarts the display drivers so
-Windows picks up the new EDID immediately.
+Run as Administrator in the guest. The script reads each monitor's
+EDID through WMI and clears its serial number fields. It updates the
+checksum and saves the result to the monitor's `EDID_OVERRIDE` registry
+key. It then restarts the display drivers to apply the change.
 
 ### `qemu-cleanup.ps1`
 
-Run inside the guest. Downloads Sysinternals PSTools if not already
-present, then uses PsExec to run a cleanup step as SYSTEM that scans
-`HKLM\SYSTEM\CurrentControlSet\Enum` for device entries matching
-VirtIO PCI identifiers (`VEN_1AF4`, `DEV_1B36`, `SUBSYS_11001AF4`)
-and deletes them, and removes every subkey under `Enum\SCSI`. Use
-this after removing or replacing a VirtIO device, so Windows' device
-history does not keep an entry for hardware that is no longer
-present — a stale entry there is a difference from a physical
-machine that a careful check could otherwise read.
+Run in the guest after you remove or replace a VirtIO device. The script
+downloads Sysinternals PSTools if needed and uses PsExec to run as
+SYSTEM. It removes entries in `HKLM\SYSTEM\CurrentControlSet\Enum`
+that match `VEN_1AF4`, `DEV_1B36`, or `SUBSYS_11001AF4`. It also removes
+every subkey under `Enum\SCSI`.
