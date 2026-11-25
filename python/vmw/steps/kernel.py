@@ -187,6 +187,26 @@ class KernelStep(Step):
                     always=True,
                 )
             )
+            # The reset deletes linux*-tkg-userpatches/ and reverts
+            # customization.cfg, so any state keys recorded for those
+            # outputs are stale: force the staging/config actions to
+            # re-run this session even if state.json says done. always=
+            # True keeps the poppers themselves exempt from the very
+            # skip logic they exist to defeat. NB: state keys carry the
+            # engine's "modules." prefix (Action.state_key).
+            for stale_key in ("kernel.customization", "kernel.stage_patch"):
+                actions.append(
+                    Action(
+                        key=stale_key,
+                        func=lambda ctx, k=f"modules.{stale_key}": (
+                            ctx.state_store.values.pop(k, None)
+                            if ctx.state_store is not None
+                            else None
+                        ),
+                        describe=f"drop stale state key {stale_key} (reset reverts its output)",
+                        always=True,
+                    )
+                )
 
         # 1. acquire source
         if not _tkg_clone_exists():
@@ -436,7 +456,7 @@ def _check_patch_drift(ctx: RunContext, patch_name: str) -> None:
     stamped = target_version(str(patch_path))
     if not stamped:
         return
-    kernel_ver = f"{KERNEL_MAJOR}{KERNEL_MINOR}"
+    kernel_ver = f"{KERNEL_MAJOR}.{KERNEL_MINOR}"
     if stamped not in kernel_ver and kernel_ver not in stamped:
         # bash asks "Continue anyway?". The plan flow answers via the
         # confirm prompt; the run flow raises so the engine reports it.

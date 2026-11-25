@@ -13,23 +13,19 @@ def test_help_exits_zero(capsys):
     assert "VM workspace" in out
 
 
-def test_no_args_launches_tui(monkeypatch):
-    """No subcommand routes to the TUI launcher (dashboard-first)."""
-    import vmw.app as app_mod
-
-    launched = {}
-    monkeypatch.setattr(app_mod, "cmd_tui", lambda: launched.__setitem__("tui", True) or 0)
+def test_no_args_prints_help(capsys):
+    """No subcommand prints the command list instead of starting a frontend."""
     assert main([]) == 0
-    assert launched.get("tui") is True
+    out = capsys.readouterr().out
+    assert "usage:" in out
+    assert "status" in out
 
 
-def test_tui_subcommand_launches_tui(monkeypatch):
-    import vmw.app as app_mod
-
-    launched = {}
-    monkeypatch.setattr(app_mod, "cmd_tui", lambda: launched.__setitem__("tui", True) or 0)
-    assert main(["tui"]) == 0
-    assert launched.get("tui") is True
+def test_tui_subcommand_removed(capsys):
+    with pytest.raises(SystemExit) as exc:
+        main(["tui"])
+    assert exc.value.code == 2
+    assert "invalid choice" in capsys.readouterr().err
 
 
 def test_all_subcommands_parse():
@@ -52,12 +48,6 @@ def test_unknown_command_rejected(capsys):
     with pytest.raises(SystemExit) as exc:
         main(["frobnicate"])
     assert exc.value.code == 2
-
-
-def test_parser_exposes_tui():
-    parser = build_parser()
-    args = parser.parse_args(["tui"])
-    assert args.command == "tui"
 
 
 def test_ported_subcommands_parse():

@@ -10,7 +10,6 @@ PACKAGES = [
     "vmw.workflow",
     "vmw.profiles",
     "vmw.steps",
-    "vmw.tui",
 ]
 
 

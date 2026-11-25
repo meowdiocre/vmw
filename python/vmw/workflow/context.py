@@ -1,7 +1,7 @@
 """RunContext: sinks, cancellation, dry-run (plan 01).
 
-One engine, two frontends: the TUI supplies RichLog + modal sinks, the
-CLI supplies stdout + stdin/getpass. The engine only sees this object.
+One engine, one frontend: the CLI supplies stdout + stdin/getpass
+sinks. The engine only sees this object.
 """
 
 from __future__ import annotations
@@ -43,7 +43,7 @@ class RunContext:
     repo_root: Path | None = None
 
     def emit(self, line: str) -> None:
-        """Stream one output line (TUI RichLog / CLI stdout)."""
+        """Stream one output line to the CLI stdout sink."""
         self.line_sink(line)
 
     def log(self, message: str) -> None:
@@ -132,8 +132,8 @@ class RootAuth:
     """Session-password privilege model (A2 / ADR-007).
 
     Holds the password in memory only, pipes it via sudo -S. Never
-    written to disk, never logged. The TUI's PasswordScreen / the CLI
-    getpass populate this once per session.
+    written to disk, never logged. The CLI getpass populates this once
+    per session.
     """
 
     def __init__(self, password: str, escalation: str = "sudo"):

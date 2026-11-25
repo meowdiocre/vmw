@@ -1,15 +1,11 @@
 # vmw
 
-vmw turns one YAML profile into a full KVM virtualization stack: a
-patched kernel, a patched QEMU, patched OVMF firmware, and a libvirt
-domain definition. Each layer changes values that guest software can
-read: CPUID leaves, MSR behavior, firmware tables, SMBIOS strings,
-and TPM identity.
+VMW builds a Windows virtual machine for KVM from a YAML profile. It
+builds a patched Linux kernel, QEMU, and OVMF firmware. It also generates
+the libvirt domain definition for the VM.
 
-The research target is [VMAware](https://github.com/kernelwernel/VMAware),
-an open-source VM-detection library. [Research](qemu/index.md) covers
-which detection surfaces close, and which are inherent to nested
-virtualization.
+VMW uses [VMAware](https://github.com/kernelwernel/VMAware) to study how
+guest software identifies a VM from CPU features, firmware tables, and TPM data.
 
 ## Quickstart
 
@@ -17,29 +13,33 @@ virtualization.
 $ git clone https://github.com/meowdiocre/vmw.git
 $ cd vmw
 $ pip install -e ".[dev]"
-$ vmw
+$ vmw status
 ```
 
-`vmw` with no arguments opens the dashboard TUI. See
-[Usage](usage.md) for the full CLI.
+Run `vmw` with no arguments to list commands. You can run the CLI over
+SSH without a graphical session. See [Usage](usage/index.md) for all commands.
 
 ## Layout
 
-| Section | Covers |
+| Section | What it covers |
 |---|---|
-| [Usage](usage.md) | CLI commands, profile format, patch workflow |
-| [QEMU](qemu/index.md) | Hypervisor CPUID bits, ACPI tables, SMBIOS |
-| [Firmware](firmware/index.md) | OVMF build, boot logo, secure boot, identity strings |
-| [TPM](tpm/index.md) | libtpms and swtpm identity |
-| [Kernel](kernel/index.md) | The KVM/SVM patch: CPUID interception, MSR passthrough |
-| [Operations](operations.md) | Running profile, known gaps, useful commands |
-| [Manual scripts](scripts.md) | Host/guest setup scripts vmw does not automate |
-| [Roadmap](roadmap.md) | Current detection status |
+| [Usage](usage/index.md) | CLI commands, profiles, and patches |
+| [QEMU](qemu/index.md) | CPU features, ACPI tables, and SMBIOS data |
+| [Firmware](firmware/index.md) | OVMF, the boot logo, and Secure Boot keys |
+| [TPM](tpm/index.md) | TPM identity, firmware tables, and certificates |
+| [Kernel](kernel/index.md) | Kernel patches, build steps, and module checks |
+| [Detection checks](detection/index.md) | One page per documented check or probe |
+| [Operations](operations/index.md) | Starting the VM, connecting to Windows, and manual scripts |
+| [Roadmap](roadmap.md) | Recorded results and what remains to test |
 
 ## Status
 
-The refactor is in progress on the `refactor` branch. See the
-[roadmap](roadmap.md) for current status.
+The test environment uses Linux 7.0.14 TKG, QEMU 11.0.3, and a Windows 11
+VM with GPU passthrough and memory integrity (HVCI).
+
+The latest recorded console run reported one detection out of 84 checks.
+The installed KVM module did not include the hypercall patch.
+See [Roadmap](roadmap.md) for the test results.
 
 ## License
 

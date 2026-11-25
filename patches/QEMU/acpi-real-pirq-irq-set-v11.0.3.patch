@@ -1,0 +1,16 @@
+# Source: v11.0.3
+# Applied by: VMW
+# (checksum tracked in patches/checksums.sha256)
+
+diff --git a/hw/i386/acpi-build.c b/hw/i386/acpi-build.c
+--- a/hw/i386/acpi-build.c
++++ b/hw/i386/acpi-build.c
+@@ -491,7 +491,7 @@
+     Aml *dev;
+     Aml *crs;
+     Aml *method;
+-    uint32_t irqs[] = {5, 10, 11};
++    uint32_t irqs[] = {3, 5, 6, 10, 11}; /* real firmware PRS1 mask 0x0c68 */
+ 
+     dev = aml_device("%s", name);
+     aml_append(dev, aml_name_decl("_HID", aml_eisaid("PNP0C0F")));

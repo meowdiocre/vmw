@@ -10,7 +10,7 @@ Two execution shapes, one dataclass:
 
 key doubles as the idempotency entry in state.json
 (modules.<step>.<key>). root selects the escalation wrapper; describe
-feeds plan output and the TUI. always=True re-runs even when state
+feeds plan output. always=True re-runs even when state
 records it done (the reset-first cancel-hygiene action [A5]).
 terminal=True runs with an inherited TTY (makepkg -si needs it for its
 internal sudo) instead of the captured, streamed pipes [A2].
@@ -54,7 +54,7 @@ class Action:
         return f"modules.{self.key}"
 
     def shell_line(self) -> str:
-        """Human-readable one-liner for plan output and TUI headers."""
+        """Human-readable one-liner for plan output."""
         prefix = "root# " if self.root else "$ "
         if self.func is not None:
             return f"(python) {self.describe or self.key}"

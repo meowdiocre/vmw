@@ -1,0 +1,12 @@
+diff --git a/target/i386/kvm/kvm.c b/target/i386/kvm/kvm.c
+--- a/target/i386/kvm/kvm.c
++++ b/target/i386/kvm/kvm.c
+@@ -2379,7 +2387,7 @@ int kvm_arch_init_vcpu(CPUState *cs)
+         fprintf(stderr, "Cannot enable Xen CPUID without Xen support\n");
+         abort();
+ #endif
+-    } else if (cpu->expose_kvm) {
++    } else if (cpu->expose_kvm && kvm_base == KVM_CPUID_SIGNATURE) {
+         memcpy(signature, "KVMKVMKVM\0\0\0", 12);
+         c = &cpuid_data.entries[cpuid_i++];
+         c->function = KVM_CPUID_SIGNATURE | kvm_base;

@@ -48,7 +48,7 @@ def by_name(name: str):
 
 
 def probe_all(host: Host, domain: str | None = None) -> list[ProbeRow]:
-    """Probe every step; used by vmw status and the TUI dashboard."""
+    """Probe every step; used by vmw status."""
     from vmw.steps.deploy import DeployStep
 
     rows = []

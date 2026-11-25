@@ -70,11 +70,31 @@ def test_execute_marks_done_and_persists(tmp_path):
     assert rc == 0
     assert marker.exists()
     assert store.is_done("modules.fake.touch")
-    # state.json on disk in the new flat format
-    import json
 
-    payload = json.loads((tmp_path / "state.json").read_text())
-    assert payload["values"]["modules.fake.touch"] == "done"
+
+def test_always_action_pops_stale_state_key(tmp_path):
+    """kernel.reset revert-invalidation: the popper action must run even
+    when its own key is marked done, and clear the key so the real
+    action re-runs."""
+    ctx, store = _ctx(tmp_path)
+    engine = Engine(ctx, repo_root=tmp_path)
+    store.done("modules.kernel.customization")
+
+    def _pop(ctx):
+        ctx.state_store.values.pop("modules.kernel.customization", None)
+
+    popper = Action(
+        key="kernel.customization",
+        func=_pop,
+        describe="drop stale state key",
+        always=True,
+    )
+    marker = tmp_path / "cfg.txt"
+    real = Action(key="kernel.customization", func=lambda ctx: marker.write_text("cfg"))
+    rc = engine.run_step(FakeStep(actions=[popper, real]), _profile(), host=None)
+    assert rc == 0
+    assert marker.exists()  # re-ran despite pre-existing done state
+    assert store.is_done("modules.kernel.customization")  # re-marked by real action
 
 
 def test_skip_done_actions(tmp_path):

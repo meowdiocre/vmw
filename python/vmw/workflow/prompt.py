@@ -2,8 +2,8 @@
 
 kinds: confirm | choice | path | device | password. Every prompt has a
 stable id; answers flow back into plan() via PromptAnswers so plans can
-be rendered the same way the run will execute them. Sinks render them
-(TUI modals, CLI stdin); the engine never blocks on presentation.
+be rendered the same way the run will execute them. The CLI stdin sink
+renders them; the engine never blocks on presentation.
 """
 
 from __future__ import annotations
@@ -33,7 +33,7 @@ class Prompt:
 class PromptAnswers:
     """Answers by prompt id; supplied by the frontend once per session.
 
-    plan() receives this so a wizard-collected answer and a --yes
+    plan() receives this so a pre-collected answer and a --yes
     default produce the same actions. Unanswered prompts fall back to
     the prompt default (confirm=yes, choice=first) so `vmw plan`
     renders the canonical run.

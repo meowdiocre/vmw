@@ -1,7 +1,6 @@
 site_name: vmw
 site_description: >-
-  VM workspace: build a detection-resistant KVM Windows guest from a
-  YAML profile.
+  Build a Windows virtual machine for KVM from a YAML profile.
 site_url: https://meowdiocre.github.io/vmw/
 repo_url: https://github.com/meowdiocre/vmw
 repo_name: meowdiocre/vmw
@@ -30,19 +29,55 @@ plugins:
 
 nav:
   - Home: index.md
-  - Usage: usage.md
-  - QEMU: qemu/index.md
+  - Usage:
+      - usage/index.md
+      - Profiles: usage/profiles.md
+      - Patches: usage/patches.md
+  - Operations:
+      - operations/index.md
+      - Domain lifecycle: operations/domain-lifecycle.md
+      - Guest access: operations/guest-access.md
+      - Display: operations/display.md
+      - Running VMAware: operations/vmaware.md
+      - File transfer: operations/file-transfer.md
+      - Manual scripts: operations/manual-scripts.md
+  - Detection checks:
+      - detection/index.md
+      - Hyper-V host classification: detection/hyper-v-host.md
+      - VMID: detection/vmid.md
+      - INTERRUPT_SHADOW: detection/interrupt-shadow.md
+      - SINGLE_STEP: detection/single-step.md
+      - SVM_EXCEPTIONS: detection/svm-exceptions.md
+      - Timing: detection/timing.md
+      - KVM_INTERCEPTION: detection/kvm-interception.md
+      - GPU_CAPABILITIES: detection/gpu-capabilities.md
+  - Kernel:
+      - kernel/index.md
+      - Build and verification: kernel/build.md
+      - TSC synchronization: kernel/tsc.md
+  - QEMU:
+      - qemu/index.md
+      - Hyper-V settings: qemu/hyper-v.md
+      - KVM paravirtual features: qemu/kvm-pv.md
+      - ACPI tables: qemu/acpi-tables.md
+      - SMBIOS identity: qemu/smbios.md
+      - HYPERVISOR_BIT: qemu/hypervisor-bit.md
+      - HYPERVISOR_STR: qemu/hypervisor-string.md
+      - POWER_CAPABILITIES: qemu/power-capabilities.md
   - Firmware:
       - firmware/index.md
       - MEASURED_BOOT: firmware/measured-boot.md
       - BOOT_LOGO: firmware/boot-logo.md
       - Identity strings: firmware/identity-strings.md
-  - TPM: tpm/index.md
-  - Kernel:
-      - kernel/index.md
-      - TIMER: kernel/timer.md
-  - Operations: operations.md
-  - Manual scripts: scripts.md
+      - Last BIOS time: firmware/last-bios-time.md
+      - Secure Boot keys: firmware/secure-boot.md
+      - Platform features: firmware/platform-features.md
+  - TPM:
+      - tpm/index.md
+      - Vendor identity: tpm/vendor-identity.md
+      - EK certificates: tpm/ek-certificates.md
+      - ACPI TPM2 table: tpm/acpi-table.md
+      - CRB registers: tpm/crb-mmio.md
   - Roadmap: roadmap.md
 
 strict: true

@@ -1,69 +1,20 @@
 # TPM (libtpms / swtpm)
 
-TPM identity comes from two layers. Both must change, or the guest
-sees a mismatch between them.
+The virtual Trusted Platform Module (TPM) reports its identity in two
+places. `libtpms` supplies the vendor values, and `swtpm` supplies the
+certificates. Changing one does not change the other.
 
-## Layer 1: libtpms runtime identity
+## Modeled TPM probes
 
-This is what Windows reads through `TPM2_GetCapability`: `tpm.msc`,
-`Get-Tpm`, and Device Manager. The defaults announce IBM's software
-TPM, a direct tell.
+The modeled Vanguard-style assessment covers the ACPI TPM2 table,
+TPM interface registers, the endorsement key (EK) certificate chain,
+and platform configuration registers (PCRs). The test guest uses a
+command response buffer (CRB), so the register results apply to CRB
+only. The assessment does not report a separate PCR result.
 
-File:
-[`VendorInfo.c`](https://github.com/stefanberger/libtpms/blob/master/src/tpm2/TPMCmd/Platform/src/VendorInfo.c)
+## Topics
 
-```c
-#define MANUFACTURER    "IBM"
-#define VENDOR_STRING_1 "SW  "
-#define VENDOR_STRING_2 " TPM"
-#define FIRMWARE_V1     (0x20240125)
-#define FIRMWARE_V2     (0x00120000)
-```
-
-Build with the vendor strings changed:
-
-```bash
-git clone https://github.com/stefanberger/libtpms.git && cd libtpms
-# edit src/tpm2/TPMCmd/Platform/src/VendorInfo.c
-autoreconf -i && ./configure && make -j"$(nproc)"
-```
-
-## Layer 2: swtpm certificates
-
-[swtpm](https://github.com/stefanberger/swtpm) issues the endorsement
-key and platform certificates:
-
-```bash
-swtpm_setup \
-  --tpmstate <dir> \
-  --tpm2 \
-  --create-ek-cert \
-  --create-platform-cert \
-  --lock-nvram
-```
-
-## Re-provisioning
-
-TPM identity is baked into persistent state at first setup. Delete
-the state directory before re-running `swtpm_setup`, or the new
-vendor strings will not appear:
-
-```bash
-rm -rf <dir>/*; mkdir -p <dir>
-
-swtpm_setup \
-  --tpmstate <dir> \
-  --tpm2 \
-  --create-ek-cert \
-  --create-platform-cert \
-  --lock-nvram
-```
-
-## Verify from the guest
-
-```powershell
-Get-Tpm
-(Get-WmiObject -Namespace "root\cimv2\security\microsofttpm" -Class Win32_Tpm).ManufacturerIdTxt
-```
-
-Or open `tpm.msc` and read "TPM Manufacturer Information".
+- [Vendor identity](vendor-identity.md): `libtpms` defaults, build, and Windows checks.
+- [EK certificates](ek-certificates.md): certificate creation, chain evidence, and BitLocker recovery risk.
+- [ACPI TPM2 table](acpi-table.md): guest table fields and comparison with the host.
+- [CRB MMIO](crb-mmio.md): why an all-ones register value does not distinguish this guest from the host.

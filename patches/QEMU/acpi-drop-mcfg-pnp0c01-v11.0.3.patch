@@ -1,0 +1,16 @@
+# Source: v11.0.3
+# Applied by: VMW
+# (checksum tracked in patches/checksums.sha256)
+
+diff --git a/hw/i386/acpi-build.c b/hw/i386/acpi-build.c
+--- a/hw/i386/acpi-build.c
++++ b/hw/i386/acpi-build.c
+@@ -897,7 +897,7 @@
+         aml_append(dev, build_pci_host_bridge_osc_method(!pm->pcihp_bridge_en));
+         aml_append(dev, build_pci_bridge_edsm());
+         aml_append(sb_scope, dev);
+-        if (mcfg_valid) {
++        if (0 && mcfg_valid) { /* patched: real firmware has no PNP0C01/MCFG DRAM device */
+             aml_append(sb_scope, build_q35_dram_controller(&mcfg));
+         }
+ 

@@ -3,17 +3,14 @@
 # (checksum tracked in patches/checksums.sha256)
 
 diff --git a/arch/x86/kvm/cpuid.c b/arch/x86/kvm/cpuid.c
-index 8137927e7..5fac2b632 100644
+index 8137927e7..4bc57cbf1 100644
 --- a/arch/x86/kvm/cpuid.c
 +++ b/arch/x86/kvm/cpuid.c
-@@ -1479,6 +1479,11 @@ static inline int __do_cpuid_func(struct kvm_cpuid_array *array, u32 function)
+@@ -1479,6 +1479,8 @@ static inline int __do_cpuid_func(struct kvm_cpuid_array *array, u32 function)
  		cpuid_entry_override(entry, CPUID_7_0_EBX);
  		cpuid_entry_override(entry, CPUID_7_ECX);
  		cpuid_entry_override(entry, CPUID_7_EDX);
-+		/* Clear leaf 7 EDX bits 26/27/31 (speculation-control positions
-+		 * in Intel numbering).  AMD reserves these to 0 and reports its
-+		 * mitigations in 0x80000008 EBX; VMAware flags AMD as a VM if
-+		 * any of them read back set. */
++		/* Mask AMD-reserved hypervisor bits in leaf 7. */
 +		entry->edx &= 0x73FFFFFF;
  
  		/* KVM only supports up to 0x7.2, capped above via min(). */
@@ -85,10 +82,10 @@ index b36c33255..d1827e105 100644
  		vmcb12->control.exit_code    = SVM_EXIT_ERR;
  		vmcb12->control.exit_info_1  = 0;
 diff --git a/arch/x86/kvm/svm/svm.c b/arch/x86/kvm/svm/svm.c
-index e6477affa..085579fbf 100644
+index e6477affa..dea281c6c 100644
 --- a/arch/x86/kvm/svm/svm.c
 +++ b/arch/x86/kvm/svm/svm.c
-@@ -819,6 +819,32 @@ static void svm_recalc_msr_intercepts(struct kvm_vcpu *vcpu)
+@@ -819,6 +819,30 @@ static void svm_recalc_msr_intercepts(struct kvm_vcpu *vcpu)
  		svm_disable_intercept_for_msr(vcpu, MSR_IA32_MPERF, MSR_TYPE_R);
  	}
  
@@ -114,14 +111,12 @@ index e6477affa..085579fbf 100644
 +	svm_disable_intercept_for_msr(vcpu, 0xc00102b3, MSR_TYPE_R);
 +
 +	/* TSC read stays intercepted so the guest gets a virtualized,
-+	 * stable TSC. Native rdmsr 0x10 passthrough was tried and caused
-+	 * the host to mark its TSC unstable (KVM discovered backwards TSC)
-+	 * on vCPU migration, forcing a fallback to HPET. Reverted. */
++	 * stable TSC. (Test: is native RDTSC the boot blocker?) */
 +
  	if (kvm_cpu_cap_has(X86_FEATURE_SHSTK)) {
  		bool shstk_enabled = guest_cpu_cap_has(vcpu, X86_FEATURE_SHSTK);
  
-@@ -1091,9 +1117,14 @@ static void init_vmcb(struct kvm_vcpu *vcpu, bool init_event)
+@@ -1091,9 +1115,14 @@ static void init_vmcb(struct kvm_vcpu *vcpu, bool init_event)
  	 * trigger #GP because of TSS I/O permission bitmap.
  	 * We intercept those #GP and allow access to them anyway
  	 * as VMware does.
@@ -138,7 +133,7 @@ index e6477affa..085579fbf 100644
  
  	svm_set_intercept(svm, INTERCEPT_INTR);
  	svm_set_intercept(svm, INTERCEPT_NMI);
-@@ -1101,27 +1132,35 @@ static void init_vmcb(struct kvm_vcpu *vcpu, bool init_event)
+@@ -1101,27 +1130,35 @@ static void init_vmcb(struct kvm_vcpu *vcpu, bool init_event)
  	if (intercept_smi)
  		svm_set_intercept(svm, INTERCEPT_SMI);
  
@@ -187,111 +182,7 @@ index e6477affa..085579fbf 100644
  
  	if (!kvm_mwait_in_guest(vcpu->kvm)) {
  		svm_set_intercept(svm, INTERCEPT_MONITOR);
-@@ -1232,6 +1271,85 @@ static void __svm_vcpu_reset(struct kvm_vcpu *vcpu)
- 	svm->awaiting_iret_completion = false;
- }
- 
-+/*
-+ * Record the physical CPU's CPUID answers for the constant,
-+ * per-CPU-uniform leaves L2 may probe.  Only leaves whose answer is
-+ * identical for every vCPU and independent of control-register state
-+ * belong here: the vendor/max-leaf leaf, the extended feature leaf,
-+ * the brand-string leaves, and the address-size leaf.
-+ *
-+ * Leaves that KVM recomputes per vCPU are excluded on purpose, the
-+ * same judgement the L2 fast-leaf list applies to 0xD:
-+ *   - leaf 1   OSXSAVE/APIC/MWAIT depend on guest CR4 and MSRs
-+ *   - leaf 7   OSPKE depends on guest CR4.PKE
-+ *   - leaf 0xB/0x1F  EDX is the per-vCPU x2APIC ID
-+ * Those fall through to the per-vCPU L1-replayed cache, which holds
-+ * hvix64's correct per-vCPU answers.
-+ */
-+static void svm_vmw_capture_host_cpuid(struct kvm_vcpu *vcpu)
-+{
-+	struct vcpu_svm *svm = to_svm(vcpu);
-+	u32 eax, ebx, ecx, edx;
-+	int n = 0;
-+
-+#define VMW_CAP(l, s, sv)						      \
-+	do {								      \
-+		cpuid_count((l), (s), &eax, &ebx, &ecx, &edx);		      \
-+		svm->nested.vmw_host_cpuid[n].leaf = (l);		      \
-+		svm->nested.vmw_host_cpuid[n].subleaf = (s);		      \
-+		svm->nested.vmw_host_cpuid[n].subleaf_valid = (sv);	      \
-+		svm->nested.vmw_host_cpuid[n].eax = eax;		      \
-+		svm->nested.vmw_host_cpuid[n].ebx = ebx;		      \
-+		svm->nested.vmw_host_cpuid[n].ecx = ecx;		      \
-+		svm->nested.vmw_host_cpuid[n].edx = edx;		      \
-+		n++;							      \
-+	} while (0)
-+
-+	VMW_CAP(0x00000000, 0, false);
-+	VMW_CAP(0x80000000, 0, false);
-+	VMW_CAP(0x80000001, 0, false);
-+	VMW_CAP(0x80000002, 0, false);
-+	VMW_CAP(0x80000003, 0, false);
-+	VMW_CAP(0x80000004, 0, false);
-+	VMW_CAP(0x80000008, 0, false);
-+#undef VMW_CAP
-+}
-+
-+/*
-+ * Seed the L2 direct-return cache with the host-captured answers so
-+ * even the first L2 probe of a constant leaf is answered by L0 without
-+ * the nested round trip.  Runs at vCPU reset, after the guest CPUID
-+ * table exists; safe to repeat, it only writes the cache slots.
-+ */
-+void svm_vmw_prefill_host_cpuid(struct kvm_vcpu *vcpu)
-+{
-+	struct vcpu_svm *svm = to_svm(vcpu);
-+	int i;
-+
-+	if (svm->nested.vmw_host_cpuid_prefilled)
-+		return;
-+
-+	for (i = 0; i < VMW_HOST_CPUID_ENTRIES; i++) {
-+		if (i >= VMW_L2_CPUID_CACHE_ENTRIES)
-+			break;
-+		svm->nested.vmw_l2_cpuid_cache[i].leaf =
-+			svm->nested.vmw_host_cpuid[i].leaf;
-+		svm->nested.vmw_l2_cpuid_cache[i].subleaf =
-+			svm->nested.vmw_host_cpuid[i].subleaf;
-+		svm->nested.vmw_l2_cpuid_cache[i].eax =
-+			svm->nested.vmw_host_cpuid[i].eax;
-+		svm->nested.vmw_l2_cpuid_cache[i].ebx =
-+			svm->nested.vmw_host_cpuid[i].ebx;
-+		svm->nested.vmw_l2_cpuid_cache[i].ecx =
-+			svm->nested.vmw_host_cpuid[i].ecx;
-+		svm->nested.vmw_l2_cpuid_cache[i].edx =
-+			svm->nested.vmw_host_cpuid[i].edx;
-+		svm->nested.vmw_l2_cpuid_cache[i].valid = true;
-+	}
-+
-+	svm->nested.vmw_host_cpuid_prefilled = true;
-+}
-+
- static void svm_vcpu_reset(struct kvm_vcpu *vcpu, bool init_event)
- {
- 	struct vcpu_svm *svm = to_svm(vcpu);
-@@ -1243,6 +1361,8 @@ static void svm_vcpu_reset(struct kvm_vcpu *vcpu, bool init_event)
- 
- 	if (!init_event)
- 		__svm_vcpu_reset(vcpu);
-+
-+	svm_vmw_prefill_host_cpuid(vcpu);
- }
- 
- void svm_switch_vmcb(struct vcpu_svm *svm, struct kvm_vmcb_info *target_vmcb)
-@@ -1293,6 +1413,8 @@ static int svm_vcpu_create(struct kvm_vcpu *vcpu)
- 
- 	svm->guest_state_loaded = false;
- 
-+	svm_vmw_capture_host_cpuid(vcpu);
-+
- 	return 0;
- 
- error_free_sev:
-@@ -2296,6 +2418,18 @@ static int gp_interception(struct kvm_vcpu *vcpu)
+@@ -2296,6 +2333,18 @@ static int gp_interception(struct kvm_vcpu *vcpu)
  		if (svm->vmcb->save.rax & ~PAGE_MASK)
  			goto reinject;
  
@@ -310,32 +201,78 @@ index e6477affa..085579fbf 100644
  		return emulate_svm_instr(vcpu, opcode);
  	}
  
-@@ -2816,6 +2950,9 @@ static int svm_get_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
- 	case MSR_VM_CR:
- 		msr_info->data = svm->nested.vm_cr_msr;
- 		break;
-+	case MSR_VM_IGNNE:
-+		msr_info->data = svm->nested.vm_ignne_msr;
-+		break;
- 	case MSR_IA32_SPEC_CTRL:
- 		if (!msr_info->host_initiated &&
- 		    !guest_has_spec_ctrl_msr(vcpu))
-@@ -3098,7 +3235,13 @@ static int svm_set_msr(struct kvm_vcpu *vcpu, struct msr_data *msr)
- 	case MSR_VM_CR:
- 		return svm_set_vm_cr(vcpu, data);
- 	case MSR_VM_IGNNE:
--		kvm_pr_unimpl_wrmsr(vcpu, ecx, data);
-+		/* vmw: accept and cache the guest IGNNE write. amd702 returns
-+		 * the host HWCR (ignne-enable bit set), so the guest's Hyper-V
-+		 * believes IGNNE emulation is on and writes this MSR during the
-+		 * VSM launch. Leaving it unhandled stalls the launch into the
-+		 * Automatic Repair boot loop. KVM never emulates IGNNE anyway,
-+		 * so swallow the write and report the cached value on read. */
-+		svm->nested.vm_ignne_msr = data;
- 		break;
- 	case MSR_AMD64_DE_CFG: {
- 		u64 supported_de_cfg;
-@@ -3596,6 +3739,315 @@ static void svm_get_entry_info(struct kvm_vcpu *vcpu, u32 *intr_info,
+@@ -2386,6 +2435,61 @@ static int skinit_interception(struct kvm_vcpu *vcpu)
+ 	return 1;
+ }
+ 
++/*
++ * Static CPUID cache: with host-passthrough the CPUID leaves never change,
++ * so cache each (leaf, subleaf) once and serve repeats without re-running
++ * the full KVM CPUID emulation on every VM exit. This keeps the L0->L1->L2
++ * CPUID path cheap while Hyper-V (L1) is present.
++ */
++#define VMW_CPUID_CACHE_ENTRIES 256
++
++struct vmw_cpuid_cache_entry {
++	u32 function;
++	u32 index;
++	u32 eax, ebx, ecx, edx;
++	u8 valid;
++};
++
++static DEFINE_PER_CPU(struct vmw_cpuid_cache_entry[VMW_CPUID_CACHE_ENTRIES],
++		      vmw_cpuid_cache);
++static DEFINE_PER_CPU(u32, vmw_cpuid_cache_count);
++
++static int handle_cpuid(struct kvm_vcpu *vcpu)
++{
++	u32 function = kvm_rax_read(vcpu);
++	u32 index = kvm_rcx_read(vcpu);
++	struct vmw_cpuid_cache_entry *cache = this_cpu_ptr(vmw_cpuid_cache);
++	u32 count = this_cpu_read(vmw_cpuid_cache_count);
++	int i;
++
++	/* Serve from static cache when possible. */
++	for (i = 0; i < count; i++) {
++		if (cache[i].valid && cache[i].function == function &&
++		    cache[i].index == index) {
++			kvm_rax_write(vcpu, cache[i].eax);
++			kvm_rbx_write(vcpu, cache[i].ebx);
++			kvm_rcx_write(vcpu, cache[i].ecx);
++			kvm_rdx_write(vcpu, cache[i].edx);
++			return kvm_skip_emulated_instruction(vcpu);
++		}
++	}
++
++	int ret = kvm_emulate_cpuid(vcpu);
++
++	/* Cache the freshly computed leaf if there is room. */
++	if (count < VMW_CPUID_CACHE_ENTRIES) {
++		cache[count].function = function;
++		cache[count].index = index;
++		cache[count].eax = kvm_rax_read(vcpu);
++		cache[count].ebx = kvm_rbx_read(vcpu);
++		cache[count].ecx = kvm_rcx_read(vcpu);
++		cache[count].edx = kvm_rdx_read(vcpu);
++		cache[count].valid = 1;
++		this_cpu_write(vmw_cpuid_cache_count, count + 1);
++	}
++	return ret;
++}
++
+ static int task_switch_interception(struct kvm_vcpu *vcpu)
+ {
+ 	struct vcpu_svm *svm = to_svm(vcpu);
+@@ -3267,7 +3371,7 @@ static int (*const svm_exit_handlers[])(struct kvm_vcpu *vcpu) = {
+ 	[SVM_EXIT_SMI]				= smi_interception,
+ 	[SVM_EXIT_VINTR]			= interrupt_window_interception,
+ 	[SVM_EXIT_RDPMC]			= kvm_emulate_rdpmc,
+-	[SVM_EXIT_CPUID]			= kvm_emulate_cpuid,
++	[SVM_EXIT_CPUID]			= handle_cpuid,
+ 	[SVM_EXIT_IRET]                         = iret_interception,
+ 	[SVM_EXIT_INVD]                         = kvm_emulate_invd,
+ 	[SVM_EXIT_PAUSE]			= pause_interception,
+@@ -3596,6 +3700,244 @@ static void svm_get_entry_info(struct kvm_vcpu *vcpu, u32 *intr_info,
  
  }
  
@@ -368,49 +305,12 @@ index e6477affa..085579fbf 100644
 + * exit was handled (guest RIP advanced past the CPUID); the exit is
 + * then not reflected to L1, which avoids the nested round trip.
 + *
-+ * Serve only leaves whose answers are constant for a given vCPU: the
-+ * max-leaf/vendor leaf, the extended feature and brand-string leaves,
-+ * and the Hyper-V range.  Leaves whose values can change over time
-+ * always go to L1: 1, 7, and 0xB/0x1F carry per-vCPU state (OSXSAVE,
-+ * APIC, MWAIT, OSPKE, x2APIC ID), 0xD depends on XCR0, the 0x40000100+
-+ * Hyper-V leaves depend on L1 state, 0x8000001F depends on SEV.
++ * Serve only leaves whose answers are constant: leaf 0 (basic max
++ * leaf + vendor) and the Hyper-V range.  Leaves whose values can
++ * change over time (e.g. 0xD depending on XCR0) always go to L1.
 + */
 +#define VMW_L2_CPUID_FAST_LEAF(l) \
-+	((l) == 0 || \
-+	 ((l) >= 0x80000000 && (l) <= 0x80000004) || (l) == 0x80000008 || \
-+	 ((l) >= 0x40000000 && (l) <= 0x4000000a))
-+
-+/*
-+ * Answer from the host-captured table.  These are the values the
-+ * physical CPU itself returns, captured at vCPU creation, so L2 sees
-+ * bare-metal feature bits (no hypervisor bit, real brand string, real
-+ * topology) with no L1 involvement.  Constant leaves only.
-+ */
-+static bool svm_vmw_host_cpuid_lookup(struct kvm_vcpu *vcpu, u32 leaf,
-+				      u32 subleaf)
-+{
-+	struct vcpu_svm *svm = to_svm(vcpu);
-+	int i;
-+
-+	if (!svm->nested.vmw_host_cpuid_prefilled)
-+		return false;
-+
-+	for (i = 0; i < VMW_HOST_CPUID_ENTRIES; i++) {
-+		if (svm->nested.vmw_host_cpuid[i].leaf != leaf)
-+			continue;
-+		if (svm->nested.vmw_host_cpuid[i].subleaf_valid &&
-+		    svm->nested.vmw_host_cpuid[i].subleaf != subleaf)
-+			continue;
-+
-+		kvm_rax_write(vcpu, svm->nested.vmw_host_cpuid[i].eax);
-+		kvm_rbx_write(vcpu, svm->nested.vmw_host_cpuid[i].ebx);
-+		kvm_rcx_write(vcpu, svm->nested.vmw_host_cpuid[i].ecx);
-+		kvm_rdx_write(vcpu, svm->nested.vmw_host_cpuid[i].edx);
-+		return true;
-+	}
-+
-+	return false;
-+}
++	((l) == 0 || ((l) >= 0x40000000 && (l) <= 0x4000000a))
 +
 +/*
 + * Cache lookup and answer, safe to call with IRQs disabled
@@ -424,10 +324,6 @@ index e6477affa..085579fbf 100644
 +	u32 leaf = (u32)vcpu->arch.regs[VCPU_REGS_RAX];
 +	u32 subleaf = (u32)vcpu->arch.regs[VCPU_REGS_RCX];
 +	int i;
-+
-+	/* Host-captured values win over the L1-replayed cache. */
-+	if (svm_vmw_host_cpuid_lookup(vcpu, leaf, subleaf))
-+		return true;
 +
 +	for (i = 0; i < VMW_L2_CPUID_CACHE_ENTRIES; i++) {
 +		if (!svm->nested.vmw_l2_cpuid_cache[i].valid)
@@ -474,36 +370,6 @@ index e6477affa..085579fbf 100644
 +	}
 +
 +	return false;
-+}
-+
-+/*
-+ * Answer an L1 leaf-0 CPUID (the Windows root partition, where a
-+ * usermode timing probe runs) from the host-captured table.  This is
-+ * the L1 analogue of the L2 fast path: leaf 0 is vendor + max-leaf,
-+ * a constant with no feature bits, so serving the host value keeps
-+ * the exit cost near native without exposing any feature bits that
-+ * could make the guest poke MSRs it should not (a wider set once sent
-+ * Windows into an MSR_VM_IGNNE write loop).  Every other leaf falls
-+ * through to full emulation untouched.
-+ */
-+static bool svm_vmw_answer_l1_cpuid_fast(struct kvm_vcpu *vcpu)
-+{
-+	struct vcpu_svm *svm = to_svm(vcpu);
-+	u32 leaf = (u32)vcpu->arch.regs[VCPU_REGS_RAX];
-+
-+	if (svm->vmcb->control.exit_code != SVM_EXIT_CPUID)
-+		return false;
-+
-+	if (leaf != 0)
-+		return false;
-+
-+	/* Host table only; do not serve the L1-replayed L2 cache here. */
-+	if (!svm_vmw_host_cpuid_lookup(vcpu, leaf,
-+				       (u32)vcpu->arch.regs[VCPU_REGS_RCX]))
-+		return false;
-+
-+	kvm_skip_emulated_instruction(vcpu);
-+	return true;
 +}
 +
 +/*
@@ -651,7 +517,7 @@ index e6477affa..085579fbf 100644
  static int svm_handle_exit(struct kvm_vcpu *vcpu, fastpath_t exit_fastpath)
  {
  	struct vcpu_svm *svm = to_svm(vcpu);
-@@ -3614,6 +4066,22 @@ static int svm_handle_exit(struct kvm_vcpu *vcpu, fastpath_t exit_fastpath)
+@@ -3614,6 +3956,22 @@ static int svm_handle_exit(struct kvm_vcpu *vcpu, fastpath_t exit_fastpath)
  
  		trace_kvm_nested_vmexit(vcpu, KVM_ISA_SVM);
  
@@ -674,24 +540,7 @@ index e6477affa..085579fbf 100644
  		vmexit = nested_svm_exit_special(svm);
  
  		if (vmexit == NESTED_EXIT_CONTINUE)
-@@ -3621,6 +4089,16 @@ static int svm_handle_exit(struct kvm_vcpu *vcpu, fastpath_t exit_fastpath)
- 
- 		if (vmexit == NESTED_EXIT_DONE)
- 			return 1;
-+	} else {
-+		/*
-+		 * L1 (Windows root partition) CPUID.  A usermode timing
-+		 * probe runs here, not in L2, so serve constant leaves
-+		 * from the host table to keep the exit latency near
-+		 * native.  Anything not in the host table falls through
-+		 * to full emulation below.
-+		 */
-+		if (svm_vmw_answer_l1_cpuid_fast(vcpu))
-+			return 1;
- 	}
- 
- 	if (svm_is_vmrun_failure(svm->vmcb->control.exit_code)) {
-@@ -4234,8 +4712,17 @@ static fastpath_t svm_exit_handlers_fastpath(struct kvm_vcpu *vcpu)
+@@ -4234,8 +4592,17 @@ static fastpath_t svm_exit_handlers_fastpath(struct kvm_vcpu *vcpu)
  	if (!nrips || !control->next_rip)
  		return EXIT_FASTPATH_NONE;
  
@@ -710,7 +559,7 @@ index e6477affa..085579fbf 100644
  
  	switch (control->exit_code) {
  	case SVM_EXIT_MSR:
-@@ -5092,6 +5579,12 @@ static int svm_vm_init(struct kvm *kvm)
+@@ -5092,6 +5459,12 @@ static int svm_vm_init(struct kvm *kvm)
  {
  	int type = kvm->arch.vm_type;
  
@@ -724,18 +573,10 @@ index e6477affa..085579fbf 100644
  	    type != KVM_X86_SW_PROTECTED_VM) {
  		kvm->arch.has_protected_state =
 diff --git a/arch/x86/kvm/svm/svm.h b/arch/x86/kvm/svm/svm.h
-index 6942e6b0e..818bf663d 100644
+index 6942e6b0e..dde90ef97 100644
 --- a/arch/x86/kvm/svm/svm.h
 +++ b/arch/x86/kvm/svm/svm.h
-@@ -186,6 +186,7 @@ struct svm_nested_state {
- 	struct kvm_vmcb_info vmcb02;
- 	u64 hsave_msr;
- 	u64 vm_cr_msr;
-+	u64 vm_ignne_msr;
- 	u64 vmcb12_gpa;
- 	u64 last_vmcb12_gpa;
- 
-@@ -218,6 +219,51 @@ struct svm_nested_state {
+@@ -218,6 +218,33 @@ struct svm_nested_state {
  	 * on its side.
  	 */
  	bool force_msr_bitmap_recalc;
@@ -766,38 +607,19 @@ index 6942e6b0e..818bf663d 100644
 +		u32 eax, ebx, ecx, edx;
 +		bool valid;
 +	} vmw_l2_cpuid_cache[VMW_L2_CPUID_CACHE_ENTRIES];
-+
-+	/*
-+	 * Host-captured CPUID answers used to prefill the L2 direct-return
-+	 * cache.  Captured from raw host CPUID at vCPU creation; constant
-+	 * leaves only.  The values present the physical CPU to L2 so the
-+	 * VBS secure kernel sees bare-metal feature bits (no hypervisor
-+	 * bit, no Hyper-V max leaf) without the nested L1 round trip.
-+	 * Entries with subleaf_valid set match on (leaf, subleaf); the
-+	 * rest match on leaf alone.
-+	 */
-+#define VMW_HOST_CPUID_ENTRIES 16
-+	struct {
-+		u32 leaf;
-+		u32 subleaf;
-+		u32 eax, ebx, ecx, edx;
-+		bool subleaf_valid;
-+	} vmw_host_cpuid[VMW_HOST_CPUID_ENTRIES];
-+	bool vmw_host_cpuid_prefilled;
  };
  
  struct vcpu_sev_es_state {
-@@ -782,6 +828,8 @@ void svm_leave_nested(struct kvm_vcpu *vcpu);
+@@ -782,6 +809,7 @@ void svm_leave_nested(struct kvm_vcpu *vcpu);
  void svm_free_nested(struct vcpu_svm *svm);
  int svm_allocate_nested(struct vcpu_svm *svm);
  int nested_svm_vmrun(struct kvm_vcpu *vcpu);
 +void svm_vmw_patch_l2_cpuid_answer(struct kvm_vcpu *vcpu, struct vmcb *vmcb12);
-+void svm_vmw_prefill_host_cpuid(struct kvm_vcpu *vcpu);
  void svm_copy_vmrun_state(struct vmcb_save_area *to_save,
  			  struct vmcb_save_area *from_save);
  void svm_copy_vmloadsave_state(struct vmcb *to_vmcb, struct vmcb *from_vmcb);
 diff --git a/arch/x86/kvm/x86.c b/arch/x86/kvm/x86.c
-index fd1c4a36b..9121867b2 100644
+index fd1c4a36b..a3dc66b83 100644
 --- a/arch/x86/kvm/x86.c
 +++ b/arch/x86/kvm/x86.c
 @@ -3567,9 +3567,6 @@ static int set_msr_mce(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
@@ -819,32 +641,7 @@ index fd1c4a36b..9121867b2 100644
  		/* An attempt to write a 1 to a reserved bit raises #GP */
  		if (data & ~(MCI_CTL2_CMCI_EN | MCI_CTL2_CMCI_THRESHOLD_MASK))
  			return 1;
-@@ -4001,19 +3996,13 @@ int kvm_set_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
- 	case MSR_EFER:
- 		return set_efer(vcpu, msr_info);
- 	case MSR_K7_HWCR:
--		data &= ~(u64)0x40;	/* ignore flush filter disable */
--		data &= ~(u64)0x100;	/* ignore ignne emulation enable */
--		data &= ~(u64)0x8;	/* ignore TLB cache disable */
--
- 		/*
--		 * Allow McStatusWrEn and TscFreqSel. (Linux guests from v3.2
--		 * through at least v6.6 whine if TscFreqSel is clear,
--		 * depending on F/M/S.
-+		 * Accept and cache the guest HWCR write. The read path returns
-+		 * the real host HWCR to the guest, so the guest may write back
-+		 * the full host value (many config bits set). Bare-metal AMD
-+		 * does not fault these writes; rejecting them sends the guest
-+		 * into a WRMSR fault loop at boot. Swallow the write silently.
- 		 */
--		if (data & ~(BIT_ULL(18) | BIT_ULL(24))) {
--			kvm_pr_unimpl_wrmsr(vcpu, msr, data);
--			return 1;
--		}
- 		vcpu->arch.msr_hwcr = data;
- 		break;
- 	case MSR_FAM10H_MMIO_CONF_BASE:
-@@ -4093,8 +4082,10 @@ int kvm_set_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+@@ -4093,8 +4088,10 @@ int kvm_set_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		}
  		break;
  	case MSR_IA32_XSS:
@@ -857,7 +654,7 @@ index fd1c4a36b..9121867b2 100644
  
  		if (data & ~vcpu->arch.guest_supported_xss)
  			return 1;
-@@ -4224,6 +4215,11 @@ int kvm_set_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+@@ -4224,6 +4221,11 @@ int kvm_set_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		 * the need to ignore the workaround.
  		 */
  		break;
@@ -869,7 +666,7 @@ index fd1c4a36b..9121867b2 100644
  #ifdef CONFIG_KVM_HYPERV
  	case HV_X64_MSR_GUEST_OS_ID ... HV_X64_MSR_SINT15:
  	case HV_X64_MSR_SYNDBG_CONTROL ... HV_X64_MSR_SYNDBG_PENDING_BUFFER:
-@@ -4318,8 +4314,6 @@ static int get_msr_mce(struct kvm_vcpu *vcpu, u32 msr, u64 *pdata, bool host)
+@@ -4318,8 +4320,6 @@ static int get_msr_mce(struct kvm_vcpu *vcpu, u32 msr, u64 *pdata, bool host)
  		data = vcpu->arch.mcg_cap;
  		break;
  	case MSR_IA32_MCG_CTL:
@@ -878,7 +675,7 @@ index fd1c4a36b..9121867b2 100644
  		data = vcpu->arch.mcg_ctl;
  		break;
  	case MSR_IA32_MCG_STATUS:
-@@ -4330,8 +4324,6 @@ static int get_msr_mce(struct kvm_vcpu *vcpu, u32 msr, u64 *pdata, bool host)
+@@ -4330,8 +4330,6 @@ static int get_msr_mce(struct kvm_vcpu *vcpu, u32 msr, u64 *pdata, bool host)
  		if (msr > last_msr)
  			return 1;
  
@@ -887,7 +684,7 @@ index fd1c4a36b..9121867b2 100644
  		offset = array_index_nospec(msr - MSR_IA32_MC0_CTL2,
  					    last_msr + 1 - MSR_IA32_MC0_CTL2);
  		data = vcpu->arch.mci_ctl2_banks[offset];
-@@ -4558,9 +4550,11 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+@@ -4558,9 +4556,11 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		return get_msr_mce(vcpu, msr_info->index, &msr_info->data,
  				   msr_info->host_initiated);
  	case MSR_IA32_XSS:
@@ -902,7 +699,7 @@ index fd1c4a36b..9121867b2 100644
  		msr_info->data = vcpu->arch.ia32_xss;
  		break;
  	case MSR_K7_CLK_CTL:
-@@ -4571,10 +4565,20 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+@@ -4571,10 +4571,20 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		 *
  		 * This prevents guest kernels on AMD host with CPU
  		 * type 6, model 8 and higher from exploding due to
@@ -925,44 +722,7 @@ index fd1c4a36b..9121867b2 100644
  #ifdef CONFIG_KVM_HYPERV
  	case HV_X64_MSR_GUEST_OS_ID ... HV_X64_MSR_SINT15:
  	case HV_X64_MSR_SYNDBG_CONTROL ... HV_X64_MSR_SYNDBG_PENDING_BUFFER:
-@@ -4623,6 +4627,17 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
- 		msr_info->data = vcpu->arch.msr_misc_features_enables;
- 		break;
- 	case MSR_K7_HWCR:
-+		/* Return the host HWCR to the guest. The cached value is 0,
-+		 * which a ring-0 probe can flag as virtualized; real AMD
-+		 * hardware always has config bits set. Host-initiated reads
-+		 * (QEMU/migration) keep the cached value. */
-+		if (!msr_info->host_initiated) {
-+			u32 lo, hi;
-+			if (!rdmsr_safe(MSR_K7_HWCR, &lo, &hi)) {
-+				msr_info->data = ((u64)hi << 32) | lo;
-+				break;
-+			}
-+		}
- 		msr_info->data = vcpu->arch.msr_hwcr;
- 		break;
- #ifdef CONFIG_X86_64
-@@ -5207,10 +5222,15 @@ void kvm_arch_vcpu_load(struct kvm_vcpu *vcpu, int cpu)
- 	if (unlikely(vcpu->cpu != cpu) || kvm_check_tsc_unstable()) {
- 		s64 tsc_delta = !vcpu->arch.last_host_tsc ? 0 :
- 				rdtsc() - vcpu->arch.last_host_tsc;
--		if (tsc_delta < 0)
--			mark_tsc_unstable("KVM discovered backwards TSC");
-+		/*
-+		 * Do NOT mark the host TSC unstable here. This host has genuine
-+		 * cross-core TSC skew, and a host thread bouncing between cores
-+		 * reports a backwards TSC that latches tsc_unstable and drops the
-+		 * host clocksource to HPET. Keep the host on TSC; only fix up the
-+		 * guest offset below so the guest TSC stays monotonic.
-+		 */
- 
--		if (kvm_check_tsc_unstable()) {
-+		if (kvm_check_tsc_unstable() || tsc_delta < 0) {
- 			u64 offset = kvm_compute_l1_tsc_offset(vcpu,
- 						vcpu->arch.last_guest_tsc);
- 			kvm_vcpu_write_tsc_offset(vcpu, offset);
-@@ -10503,7 +10523,9 @@ static int emulator_fix_hypercall(struct x86_emulate_ctxt *ctxt)
+@@ -10503,7 +10513,9 @@ static int emulator_fix_hypercall(struct x86_emulate_ctxt *ctxt)
  
  	/*
  	 * If the quirk is disabled, synthesize a #UD and let the guest pick up
@@ -973,3 +733,18 @@ index fd1c4a36b..9121867b2 100644
  	 */
  	if (!kvm_check_has_quirk(vcpu->kvm, KVM_X86_QUIRK_FIX_HYPERCALL_INSN)) {
  		ctxt->exception.error_code_valid = false;
+diff --git a/include/linux/percpu.h b/include/linux/percpu.h
+index 85bf8dd9f..29b313907 100644
+--- a/include/linux/percpu.h
++++ b/include/linux/percpu.h
+@@ -15,7 +15,9 @@
+ 
+ /* enough to cover all DEFINE_PER_CPUs in modules */
+ #ifdef CONFIG_MODULES
+-#define PERCPU_MODULE_RESERVE		(8 << 10)
++/* kvm-amd needs 7280 bytes; the default 8KB reserve is too tight and
++ * fails with ENOMEM once other modules consume the remainder */
++#define PERCPU_MODULE_RESERVE		(32 << 10)
+ #else
+ #define PERCPU_MODULE_RESERVE		0
+ #endif

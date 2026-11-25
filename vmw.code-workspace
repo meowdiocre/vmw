@@ -56,7 +56,13 @@
       "**/__pycache__": true,
       "**/.vmw/patchcheck": true,
       "**/vmlinux": true,
-      "**/System.map": true
+      "**/System.map": true,
+      "// clangd index": "clangd writes .cache/clangd under each C tree; the kernel index alone is multi-GB. Keep search out of it.",
+      "**/linux-src-git/.cache": true,
+      "**/edk2-stable202605/.cache": true,
+      "**/v11.0.3/.cache": true,
+      "// compile DBs": "25k+ entry JSON files; never search inside them.",
+      "**/compile_commands.json": true
     },
 
     "files.watcherExclude": {
@@ -68,6 +74,8 @@
       "**/src/linux-tkg/linux-src-git/**": true,
       "**/src/v11.0.3/build/**": true,
       "**/src/edk2-stable202605/Build/**": true,
+      "// clangd index": "clangd's preamble/index cache churns constantly while indexing; keep the watcher off it or VS Code burns CPU.",
+      "**/.cache/clangd/**": true,
       "**/__pycache__/**": true,
       "**/node_modules/**": true
     },

@@ -1,0 +1,19 @@
+--- a/arch/x86/kernel/tsc.c
++++ b/arch/x86/kernel/tsc.c
+@@ -52,6 +52,7 @@
+ static DEFINE_STATIC_KEY_FALSE_RO(__use_tsc);
+ 
+ int tsc_clocksource_reliable;
++int tsc_allow_direct_sync;
+ 
+ static int __read_mostly tsc_force_recalibrate;
+ 
+@@ -344,6 +345,8 @@
+ 				 __func__);
+ 		tsc_as_watchdog = 0;
+ 	}
++	if (!strcmp(str, "directsync"))
++		tsc_allow_direct_sync = 1;
+ 	if (!strcmp(str, "recalibrate"))
+ 		tsc_force_recalibrate = 1;
+ 	if (!strcmp(str, "watchdog")) {

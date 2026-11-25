@@ -7,7 +7,7 @@ here. The bash tool it replaced has been removed; this is the only
 implementation.
 
 Subcommands:
-  (none)        launch the dashboard TUI
+  (none)        print this command list
   status        probe table + state summary
   plan          probe-driven action listing (dry-run) for a profile
   setup         full headless run through the engine
@@ -45,13 +45,6 @@ def build_parser() -> argparse.ArgumentParser:
         ),
     )
     sub = parser.add_subparsers(dest="command")
-
-    # Launching with no subcommand also opens the dashboard TUI (see main()).
-    sub.add_parser(
-        "tui",
-        help="launch the dashboard TUI",
-        description="Launch the dashboard TUI.",
-    )
 
     sub.add_parser(
         "status",
@@ -372,8 +365,9 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command is None or args.command == "tui":
-        return cmd_tui()
+    if args.command is None:
+        parser.print_help()
+        return 0
     if args.command == "status":
         return cmd_status(getattr(args, "domain", None))
     if args.command == "plan":
@@ -392,17 +386,6 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_patch_add(args.path, args.version)
 
     parser.exit(2, f"vmw: unknown command '{args.command}'\n")
-
-
-def cmd_tui() -> int:
-    """Launch the dashboard TUI."""
-    try:
-        from vmw.tui.app import VmwApp
-    except Exception as exc:
-        print(f"vmw: cannot start the TUI: {exc}", file=sys.stderr)
-        return 1
-    VmwApp().run()
-    return 0
 
 
 if __name__ == "__main__":

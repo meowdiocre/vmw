@@ -12,7 +12,6 @@ license = "GPL-3.0-or-later"
 license-files = ["LICENSE"]
 authors = [{ name = "meowdiocre" }]
 dependencies = [
-    "textual==8.2.8",
     "pydantic>=2.7",
     "pyyaml>=6.0",
     "lxml>=5.0",
@@ -67,7 +66,7 @@ per-file-ignores = { "python/vmw/genxml.py" = ["E501"] }
 root_package = "vmw"
 
 [[tool.importlinter.contracts]]
-name = "Frontends are adapters only (no vmw.app/tui imports below the frontend layer)"
+name = "Frontends are adapters only (no vmw.app imports below the frontend layer)"
 type = "forbidden"
 source_modules = [
     "vmw.workflow",
@@ -77,7 +76,7 @@ source_modules = [
     "vmw.genxml",
     "vmw.patches",
 ]
-forbidden_modules = ["vmw.app", "vmw.tui"]
+forbidden_modules = ["vmw.app"]
 
 [[tool.importlinter.contracts]]
 name = "Infra imports nothing above its layer"
@@ -85,7 +84,7 @@ type = "independence"
 modules = ["vmw.infra"]
 
 [[tool.importlinter.contracts]]
-name = "Workflow depends only on domain + infra (no steps/tui)"
+name = "Workflow depends only on domain + infra (no steps)"
 type = "forbidden"
 source_modules = ["vmw.workflow"]
-forbidden_modules = ["vmw.steps", "vmw.tui", "vmw.genxml"]
+forbidden_modules = ["vmw.steps", "vmw.genxml"]

@@ -1,0 +1,68 @@
+# Source: v11.0.3
+# Applied by: VMW
+# (checksum tracked in patches/checksums.sha256)
+
+diff --git a/hw/i386/acpi-build.c b/hw/i386/acpi-build.c
+--- a/hw/i386/acpi-build.c
++++ b/hw/i386/acpi-build.c
+@@ -1118,8 +1118,8 @@
+     scope = aml_scope("\\");
+     if (!pm->s3_disabled) {
+         pkg = aml_package(4);
+-        aml_append(pkg, aml_int(1)); /* PM1a_CNT.SLP_TYP */
+-        aml_append(pkg, aml_int(1)); /* PM1b_CNT.SLP_TYP, FIXME: not impl. */
++        aml_append(pkg, aml_int(3)); /* PM1a_CNT.SLP_TYP (real firmware: 3) */
++        aml_append(pkg, aml_int(3)); /* PM1b_CNT.SLP_TYP, FIXME: not impl. */
+         aml_append(pkg, aml_int(0)); /* reserved */
+         aml_append(pkg, aml_int(0)); /* reserved */
+         aml_append(scope, aml_name_decl("_S3", pkg));
+@@ -1136,8 +1136,8 @@
+     }
+ 
+     pkg = aml_package(4);
+-    aml_append(pkg, aml_int(0)); /* PM1a_CNT.SLP_TYP */
+-    aml_append(pkg, aml_int(0)); /* PM1b_CNT.SLP_TYP not impl. */
++    aml_append(pkg, aml_int(5)); /* PM1a_CNT.SLP_TYP (real firmware: 5) */
++    aml_append(pkg, aml_int(5)); /* PM1b_CNT.SLP_TYP not impl. */
+     aml_append(pkg, aml_int(0)); /* reserved */
+     aml_append(pkg, aml_int(0)); /* reserved */
+     aml_append(scope, aml_name_decl("_S5", pkg));
+diff --git a/hw/acpi/core.c b/hw/acpi/core.c
+--- a/hw/acpi/core.c
++++ b/hw/acpi/core.c
+@@ -597,9 +597,11 @@
+         uint16_t sus_typ = (val >> 10) & 7;
+         switch (sus_typ) {
+         case 0: /* soft power off */
++        case 5: /* patched: real firmware S5 SLP_TYP */
+             qemu_system_shutdown_request(SHUTDOWN_CAUSE_GUEST_SHUTDOWN);
+             break;
+         case 1:
++        case 3: /* patched: real firmware S3 SLP_TYP */
+             qemu_system_suspend_request();
+             break;
+         default:
+diff --git a/hw/acpi/piix4.c b/hw/acpi/piix4.c
+--- a/hw/acpi/piix4.c
++++ b/hw/acpi/piix4.c
+@@ -562,7 +562,7 @@
+     DEFINE_PROP_UINT32("smb_io_base", PIIX4PMState, smb_io_base, 0),
+     DEFINE_PROP_UINT8(ACPI_PM_PROP_S3_DISABLED, PIIX4PMState, disable_s3, 0),
+     DEFINE_PROP_UINT8(ACPI_PM_PROP_S4_DISABLED, PIIX4PMState, disable_s4, 0),
+-    DEFINE_PROP_UINT8(ACPI_PM_PROP_S4_VAL, PIIX4PMState, s4_val, 2),
++    DEFINE_PROP_UINT8(ACPI_PM_PROP_S4_VAL, PIIX4PMState, s4_val, 4), /* real firmware: 4 */
+     DEFINE_PROP_BOOL(ACPI_PM_PROP_ACPI_PCIHP_BRIDGE, PIIX4PMState,
+                      acpi_pci_hotplug.use_acpi_hotplug_bridge, true),
+     DEFINE_PROP_BOOL(ACPI_PM_PROP_ACPI_PCI_ROOTHP, PIIX4PMState,
+diff --git a/hw/acpi/ich9.c b/hw/acpi/ich9.c
+--- a/hw/acpi/ich9.c
++++ b/hw/acpi/ich9.c
+@@ -394,7 +394,7 @@
+     pm->acpi_memory_hotplug.is_enabled = true;
+     pm->disable_s3 = 0;
+     pm->disable_s4 = 0;
+-    pm->s4_val = 2;
++    pm->s4_val = 4; /* real firmware: 4 */
+     pm->acpi_pci_hotplug.use_acpi_hotplug_bridge = true;
+     pm->keep_pci_slot_hpc = true;
+     pm->enable_tco = true;

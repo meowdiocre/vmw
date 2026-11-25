@@ -1,0 +1,42 @@
+--- a/arch/x86/kvm/svm/svm.c	2026-11-25 02:29:29.629742502 +0700
++++ b/arch/x86/kvm/svm/svm.c	2026-11-25 02:30:34.613649737 +0700
+@@ -2805,6 +2805,9 @@
+ 	case MSR_VM_CR:
+ 		msr_info->data = svm->nested.vm_cr_msr;
+ 		break;
++	case MSR_VM_IGNNE:
++		msr_info->data = svm->msr_vm_ignne;
++		break;
+ 	case MSR_IA32_SPEC_CTRL:
+ 		if (!msr_info->host_initiated &&
+ 		    !guest_has_spec_ctrl_msr(vcpu))
+@@ -3119,7 +3122,16 @@
+ 	case MSR_VM_CR:
+ 		return svm_set_vm_cr(vcpu, data);
+ 	case MSR_VM_IGNNE:
+-		kvm_pr_unimpl_wrmsr(vcpu, ecx, data);
++		/*
++		 * IGNNE virtualization isn't implemented, but the MSR is
++		 * architecturally writable and L1 hypervisors (e.g. a nested
++		 * Hyper-V) program it during bring-up.  Accept bit 0 and keep
++		 * the value so that a read-back observes what was written.
++		 */
++		if (!msr->host_initiated && (data & ~1ULL))
++			return 1;
++
++		svm->msr_vm_ignne = data;
+ 		break;
+ 	case MSR_AMD64_DE_CFG: {
+ 		u64 supported_de_cfg;
+--- a/arch/x86/kvm/svm/svm.h	2026-11-25 02:29:29.630638438 +0700
++++ b/arch/x86/kvm/svm/svm.h	2026-11-25 02:30:34.635649720 +0700
+@@ -263,6 +263,9 @@
+ 
+ 	u64 msr_decfg;
+ 
++	/* Guest-programmed MSR_VM_IGNNE (0xc0010115); only bit 0 is writable. */
++	u64 msr_vm_ignne;
++
+ 	u64 next_rip;
+ 
+ 	u64 spec_ctrl;

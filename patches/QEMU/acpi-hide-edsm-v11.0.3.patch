@@ -1,0 +1,28 @@
+# Source: v11.0.3
+# Applied by: VMW
+# (checksum tracked in patches/checksums.sha256)
+
+diff --git a/hw/acpi/pci-bridge.c b/hw/acpi/pci-bridge.c
+--- a/hw/acpi/pci-bridge.c
++++ b/hw/acpi/pci-bridge.c
+@@ -45,7 +45,7 @@
+     Aml *aidx = aml_local(1);
+     Aml *params = aml_arg(4);
+ 
+-    method = aml_method("EDSM", 5, AML_SERIALIZED);
++    method = aml_method("ZDSM", 5, AML_SERIALIZED); /* patched: hide EDSM signature */
+ 
+     /* get supported functions */
+     ifctx = aml_if(aml_equal(func, zero));
+diff --git a/hw/acpi/pcihp.c b/hw/acpi/pcihp.c
+--- a/hw/acpi/pcihp.c
++++ b/hw/acpi/pcihp.c
+@@ -868,7 +868,7 @@
+         aml_append(pkg, aml_int(pdev->acpi_index));
+         aml_append(method, aml_store(pkg, params));
+         aml_append(method,
+-            aml_return(aml_call5("EDSM", aml_arg(0), aml_arg(1),
++            aml_return(aml_call5("ZDSM", aml_arg(0), aml_arg(1),
+                                  aml_arg(2), aml_arg(3), params))
+         );
+     }

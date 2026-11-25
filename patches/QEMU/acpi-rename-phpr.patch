@@ -1,0 +1,9 @@
+--- a/hw/acpi/pcihp.c
++++ b/hw/acpi/pcihp.c
+@@ -688,5 +688,5 @@ void build_append_pcihp_resources(Aml *scope /* \\_SB.PCI0 */,
+     Aml *dev, *crs;
+ 
+-    dev = aml_device("PHPR");
++    dev = aml_device("PRSC");
+     aml_append(dev, aml_name_decl("_HID", aml_string("PNP0A06")));
+     aml_append(dev,

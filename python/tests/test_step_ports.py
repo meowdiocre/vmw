@@ -7,6 +7,7 @@ FACP struct parsing replaces the bash dd/od reads; vfio cmdline
 transforms replace the sed edits. Both are pinned here.
 """
 
+import contextlib
 import struct
 
 import pytest
@@ -108,6 +109,58 @@ def _grep_value(path, key):
         if line.startswith(f"{key}="):
             return line.split("=", 1)[1].strip('"')
     return ""
+
+
+# ---------------------------------------------------------------------------
+# kernel: patch drift check
+# ---------------------------------------------------------------------------
+
+
+class _DriftCtx:
+    """Minimal RunContext stand-in: records log lines."""
+
+    def __init__(self):
+        self.lines = []
+
+    def log(self, message):
+        self.lines.append(message)
+
+
+def test_patch_drift_dotted_stamp_matches_kernel_version():
+    """'7.0' (dotted, from '# Source: 7.0') must match the 7.0 kernel.
+
+    Regression: the old code compared '7.0' against '70' (dot-stripped),
+    which failed both substring tests and raised drift on every run —
+    the exact failure that stalled the 2026-09-02 rebuild.
+    """
+    from vmw.steps.kernel import _check_patch_drift
+
+    ctx = _DriftCtx()
+    with _stamp("7.0"):
+        _check_patch_drift(ctx, "amd702.mypatch")
+    assert any("version stamp OK (7.0)" in line for line in ctx.lines)
+
+
+def test_patch_drift_raises_on_real_drift():
+    from vmw.steps.kernel import _check_patch_drift
+
+    ctx = _DriftCtx()
+    with _stamp("6.12"):
+        with pytest.raises(RuntimeError, match="drift"):
+            _check_patch_drift(ctx, "amd702.mypatch")
+
+
+@contextlib.contextmanager
+def _stamp(stamp: str):
+    """Patch vmw.patches.target_version to return a fake stamp."""
+    import vmw.patches as patches_mod
+
+    real = patches_mod.target_version
+    patches_mod.target_version = lambda path: stamp
+    try:
+        yield
+    finally:
+        patches_mod.target_version = real
 
 
 # ---------------------------------------------------------------------------

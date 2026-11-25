@@ -1,7 +1,7 @@
 """Command execution: streaming, escalation, session password [A2].
 
 The single place commands run. Streaming callback per output line (CLI
-prints, TUI RichLog). Escalation via sudo -S with the password piped
+prints). Escalation via sudo -S with the password piped
 once per command. It never appears in argv, on disk, or in logs.
 
 There is exactly one privilege source (RootAuth in the RunContext);
