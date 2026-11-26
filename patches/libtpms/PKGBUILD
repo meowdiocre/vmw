@@ -1,0 +1,41 @@
+# Local lab build: Arch's libtpms 0.10.2 recipe plus a vendor-identity patch.
+# Purpose: make swtpm report an AMD firmware-TPM identity instead of the
+# upstream sample "IBM" / "SW  " / " TPM" strings. Cosmetic only; the EK
+# certificate still comes from swtpm-localca.
+# pkgrel 2.1 sorts above the repo's 2 so a routine -Syu keeps this build until
+# libtpms 0.10.3 lands. Restore the stock library with: pacman -S libtpms
+pkgname=libtpms
+pkgver=0.10.2
+pkgrel=2.1
+pkgdesc='Library providing a software emulation of a Trusted Platform Module (TPM 1.2 and TPM 2.0)'
+arch=('x86_64')
+url='https://github.com/stefanberger/libtpms'
+license=('BSD-3-Clause')
+depends=('glibc' 'openssl')
+makedepends=('git' 'autoconf' 'automake' 'libtool')
+source=("$pkgname-$pkgver.tar.gz::https://github.com/stefanberger/libtpms/archive/refs/tags/v$pkgver.tar.gz"
+        libtpms-gcc15.patch
+        libtpms-0.10.2-amd-vendor-identity.patch)
+sha512sums=('e30297289a03d4fefb2cdf44654d6f77719a021deb9b721f08d4a23e20706b903ef5e979ba05ad333d052cf35681ba5e143fb883bed0dc37626eca2807d0c01f'
+            'eb69332c775cb17f80ae64c96070416c7155314ce33e683472c91dca24395b71a7cde1adfce7f48b09637e9fc0241e7b7670e403d5975a6b972a4a3eca9fb55d'
+            'fabccac4814efe5c054c34130c8c92c18c9c4882a723a94d68cfda84cecf0e01215d1f78f1ae0a75b0af3713d6a78f3d88a39f7a09387c91938f0a049989eb72')
+
+prepare() {
+	cd "$pkgname-$pkgver"
+	# Same GCC 15+ fix Arch carries in its 0.10.2-2 package.
+	patch -Np1 -i ../libtpms-gcc15.patch
+	patch -Np1 -i ../libtpms-0.10.2-amd-vendor-identity.patch
+	autoreconf --install --force
+}
+
+build() {
+	cd "$pkgname-$pkgver"
+	./configure --prefix=/usr --with-openssl --with-tpm2
+	make
+}
+
+package() {
+	cd "$pkgname-$pkgver"
+	make DESTDIR="$pkgdir" install
+	install -vDm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
+}

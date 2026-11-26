@@ -1,0 +1,20 @@
+--- VendorInfo.c.pristine	2026-01-02 22:56:41.000000000 +0700
++++ libtpms-0.10.2/src/tpm2/VendorInfo.c	2026-11-26 20:20:22.652108298 +0700
+@@ -68,9 +68,14 @@
+ #include "Platform.h"
+ 
+ // In this sample platform, these are compile time constants, but are not required to be.
+-#define MANUFACTURER    "IBM"
+-#define VENDOR_STRING_1 "SW  "
+-#define VENDOR_STRING_2 " TPM"
++// libtpms reports the upstream sample platform identity ("IBM" / "SW  " /
++// " TPM"), which advertises a software TPM through TPM2_PT_VENDOR_STRING_*.
++// Report the firmware-TPM identity of the host this guest is modelled on
++// (AMD fTPM on a Ryzen platform) instead. Cosmetic only: it does not affect
++// the EK certificate chain, which remains swtpm-localca.
++#define MANUFACTURER    "AMD"
++#define VENDOR_STRING_1 "AMD "
++#define VENDOR_STRING_2 "fTPM"
+ #define VENDOR_STRING_3 "\0\0\0\0"
+ #define VENDOR_STRING_4 "\0\0\0\0"
+ #define FIRMWARE_V1     (0x20240125)

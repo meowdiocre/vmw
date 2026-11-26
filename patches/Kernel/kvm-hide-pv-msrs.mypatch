@@ -1,0 +1,64 @@
+diff --git a/arch/x86/kvm/x86.c b/arch/x86/kvm/x86.c
+index ccc7b2e34..92b162018 100644
+--- a/arch/x86/kvm/x86.c
++++ b/arch/x86/kvm/x86.c
+@@ -3906,6 +3906,22 @@ int kvm_set_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 	u32 msr = msr_info->index;
+ 	u64 data = msr_info->data;
+ 
++#ifdef CONFIG_KVM_HYPERV
++	/*
++	 * Hide KVM's paravirt MSR range from Hyper-V guests. Real Hyper-V raises
++	 * #GP for 0x4b564d00-0x4b564d07, while KVM handles them whenever the
++	 * guest's CPUID.0x40000001 (the "Hv#1" signature, 0x31237648) carries
++	 * the matching feature bits - which it does for CLOCKSOURCE2 (bit 3),
++	 * PV_EOI (bit 6), POLL_CONTROL (bit 12) and ASYNC_PF_INT (bit 14). A
++	 * ring-0 probe reading one of them therefore identifies KVM. Host-
++	 * initiated accesses stay allowed so QEMU can still program the MSRs it
++	 * believes the guest uses.
++	 */
++	if (!msr_info->host_initiated && vcpu->arch.hyperv_enabled &&
++	    msr >= MSR_KVM_WALL_CLOCK_NEW && msr <= MSR_KVM_ASYNC_PF_ACK)
++		return KVM_MSR_RET_UNSUPPORTED;
++#endif
++
+ 	/*
+ 	 * Do not allow host-initiated writes to trigger the Xen hypercall
+ 	 * page setup; it could incur locking paths which are not expected
+@@ -4354,6 +4370,15 @@ static int get_msr_mce(struct kvm_vcpu *vcpu, u32 msr, u64 *pdata, bool host)
+ 
+ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ {
++#ifdef CONFIG_KVM_HYPERV
++	/* See kvm_set_msr_common(): the KVM paravirt MSR range must not exist
++	 * for a Hyper-V guest. */
++	if (!msr_info->host_initiated && vcpu->arch.hyperv_enabled &&
++	    msr_info->index >= MSR_KVM_WALL_CLOCK_NEW &&
++	    msr_info->index <= MSR_KVM_ASYNC_PF_ACK)
++		return KVM_MSR_RET_UNSUPPORTED;
++#endif
++
+ 	switch (msr_info->index) {
+ 	case MSR_IA32_PLATFORM_ID:
+ 	case MSR_IA32_EBL_CR_POWERON:
+@@ -10510,6 +10535,11 @@ EXPORT_SYMBOL_FOR_KVM_INTERNAL(____kvm_emulate_hypercall);
+ 
+ int kvm_emulate_hypercall(struct kvm_vcpu *vcpu)
+ {
++	if (kvm_x86_call(get_cpl)(vcpu) != 0) {
++		kvm_queue_exception(vcpu, UD_VECTOR);
++		return 1;
++	}
++
+ 	if (kvm_xen_hypercall_enabled(vcpu->kvm))
+ 		return kvm_xen_hypercall(vcpu);
+ 
+@@ -10531,7 +10561,7 @@ static int emulator_fix_hypercall(struct x86_emulate_ctxt *ctxt)
+ 	 * If the quirk is disabled, synthesize a #UD and let the guest pick up
+ 	 * the pieces.
+ 	 */
+-	if (!kvm_check_has_quirk(vcpu->kvm, KVM_X86_QUIRK_FIX_HYPERCALL_INSN)) {
++	if (true) {
+ 		ctxt->exception.error_code_valid = false;
+ 		ctxt->exception.vector = UD_VECTOR;
+ 		ctxt->have_exception = true;
