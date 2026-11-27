@@ -13,7 +13,14 @@ def get_bytes(path):
 	except OSError: return b""
 
 # 1. Table concatenation
-data = get_bytes("/sys/firmware/dmi/tables/smbios_entry_point") + get_bytes("/sys/firmware/dmi/tables/DMI")
+# QEMU's -smbios file= takes the structure table only (same format as
+# `dmidecode --dump-bin`); it builds the entry point itself. Concatenating
+# the host's entry point makes QEMU read the "_SM3_" anchor as a structure
+# (type 0x5f) and leaves the host's stale physical StructureTableAddress in
+# the blob, which the firmware then publishes unchanged - Windows/mssmbios
+# follows it, reads garbage, and reports the ACPI OEM IDs instead of the
+# SMBIOS type 1 identity.
+data = get_bytes("/sys/firmware/dmi/tables/DMI")
 
 # 2. Overwrite UUID bytes
 # System - UUID - https://www.dmtf.org/sites/default/files/standards/documents/DSP0134_3.9.0.pdf#%5B%7B%22num%22%3A249%2C%22gen%22%3A0%7D%2C%7B%22name%22%3A%22XYZ%22%7D%2C70%2C214%2C0%5D
