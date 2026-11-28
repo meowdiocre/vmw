@@ -29,10 +29,9 @@ Windows for the EK public key, reads the EK certificate out of NV-RAM, and
 tries to chain that certificate to a Microsoft TPM root from
 `TrustedTpm.cab`. The leaf has to carry the same public key as the TPM.
 
-Ours fails:
+Ours fails. The tool prints:
 
 ```console
-$ scripts/tpm_verify.sh
 Certificate:
 Subject: aptwannabe:2b4c9a64-0f9b-47b5-819b-6274ea8246bd
 Issuer : swtpm-localca
