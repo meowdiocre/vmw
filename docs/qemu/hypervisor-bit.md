@@ -11,7 +11,7 @@ section of the domain XML:
 ```
 
 When the KVM (L0) bit is clear at boot, Hyper-V (L1) reports guest
-level 0 in CPUID leaf `0x40000006` (EAX bits 10–13). The value changes
+level 0 in CPUID leaf `0x40000006` (EAX bits 10 to 13). The value changes
 from `0x0812040E` to `0x0812000E`. `is_hyperv_nested()` returns false,
 so VMAware can reach its [Hyper-V host classification](../detection/hyper-v-host.md).
 VMAware skips `HYPERVISOR_BIT` in that state.

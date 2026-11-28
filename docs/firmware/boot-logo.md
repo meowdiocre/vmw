@@ -32,7 +32,7 @@ source file does not tell you which hash VMAware will see.
 The file must meet these BMP requirements:
 
 - The header is at least 54 bytes.
-- Bytes `0`–`1` are `0x42 0x4D` (`BM`).
+- Bytes `0` and `1` are `0x42 0x4D` (`BM`).
 - Bit depth is `1`, `4`, `8`, or `24`.
 - Compression is `0`.
 - Width and height are 65535 or less.

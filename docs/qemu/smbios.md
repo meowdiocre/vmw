@@ -8,7 +8,7 @@ the manufacturer when it evaluated
 
 ## The blob is the structure table only
 
-`-smbios file=` takes the SMBIOS **structure table** — the same bytes
+`-smbios file=` takes the SMBIOS **structure table**: the same bytes
 `dmidecode --dump-bin` writes after the entry point. QEMU never reads an
 entry point out of that file; it builds its own from the recorded BCD,
 version and table length (`smbios_entry_add()` and
@@ -33,7 +33,7 @@ when the incoming `TableAddress` is zero. `mssmbios` then followed an
 address that does not exist in the guest and parsed garbage, which showed
 up as:
 
-* `Win32_ComputerSystem.Model` = `CB-01___` — an ACPI OEM ID string, not
+* `Win32_ComputerSystem.Model` = `CB-01___`, an ACPI OEM ID string, not
   an SMBIOS value
 * `HKLM\HARDWARE\DESCRIPTION\System\BIOS` empty (`value_count=0`)
 * `Win32_ComputerSystemProduct` returning zero instances

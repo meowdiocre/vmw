@@ -16,3 +16,7 @@ the guest can use. If the guest accesses an MSR in `0x4b564d00` to
 References:
 [`kvm.c`](https://github.com/qemu/qemu/raw/refs/heads/master/target/i386/kvm/kvm.c),
 [`kvm-pv.rst`](https://github.com/qemu/qemu/blob/master/docs/system/i386/kvm-pv.rst)
+
+The kernel hides the same range regardless of the CPUID bits:
+`patches/Kernel/kvm-hide-pv-msrs.mypatch` raises `#GP` for `0x4b564d00` to
+`0x4b564d07`, which is what real Hyper-V does.

@@ -14,7 +14,7 @@ For `HYPERV_HOST`, VMAware requires:
 
 - `Hv#1` (`0x31237648`) in leaf `0x40000001`.
 - EBX bit 0 set in leaf `0x40000003`.
-- Guest level 0 in leaf `0x40000006` (EAX bits 10–13).
+- Guest level 0 in leaf `0x40000006` (EAX bits 10 to 13).
 - The `HalH` tag from `NtQuerySystemInformation(0x16)`.
 - Hyper-V events in the TPM measured-boot log.
 
@@ -35,7 +35,7 @@ See the [detection index](index.md) for how each check handles this state.
 ## Verified fix: guest level 1 → 0 (2026-11-28)
 
 Measured on the live guest: leaf `0x40000006` EAX `0x081204AE` gives
-EAX bits 10–13 = 1, so `is_hyperv_nested()` returned true and
+EAX bits 10 to 13 = 1, so `is_hyperv_nested()` returned true and
 `hyper_x()` returned `HYPERV_NESTED_VM`. That branch is evaluated before
 the root-partition test, so the `HalH` and measured-boot conditions were
 never reached and no exemption applied. Eight checks fired.
@@ -59,20 +59,15 @@ partition. `VBS_Status=2 Running=2 Configured=2` and Secure Boot stayed
 on. VMAware current-main went from 8/83 to **1/83**, `VM likeliness`
 100% → 45%, conclusion "Running on bare metal".
 
-The remaining detection is `timing anomalies`. Its prescribed remedy is
-already in place here: vCPUs pinned one per physical core plus their SMT
-siblings, and the host governor is `performance` on all 16 CPUs.
+The last detection was `timing anomalies`. It has two verdicts: CPUID
+latency against a fence instruction, and `#DB` against `ZwRaiseException`.
+With VBS on, both exits go L0 to L1 and back, and each needs its own fix.
+Answering them in L0 takes the guest to **0/83**. See [Timing](timing.md)
+and [VBS and HVCI profiles](../qemu/hvci-profiles.md).
 
-It is also not a pinning problem. The check has two verdicts, and the one
-that fires is the CPUID one: `timer()` raises the threshold to 200 under
-`HYPERV_HOST` and compares CPUID latency against a reference instruction
-on the same core. Measured here, `CPUID1_AVG=20120` against
-`RDTSCP_PAIR_AVG=55` gives a ratio of **366**, so it fails by a wide
-margin. The host itself measures 133/54 = 2.46, so each CPUID costs about
-6.3 µs in the guest — an L1 Hyper-V intercept that traps to L0 KVM and
-round-trips through QEMU userspace. Clearing it needs in-kernel CPUID
-handling, not a domain setting. The second verdict, `#DB` against
-`ZwRaiseException` at a ratio of 2.5, is not what fires.
+The prescribed remedy is in place either way: vCPUs are pinned one per
+physical core plus its SMT sibling, and the host governor is `performance`
+on all 16 CPUs.
 
 ## Benchmark hygiene
 

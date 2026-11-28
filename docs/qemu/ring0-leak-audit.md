@@ -1,9 +1,9 @@
 # Ring-0 leak audit
 
 VMAware runs at ring 3. Everything it reports is a function of CPUID, timing,
-and user-mode-visible state. A kernel driver — which is what Vanguard's
-`vgk.sys` is — can read MSRs, and MSRs are where a hypervisor is easiest to
-spot, because the guest's view of them is synthesized rather than fetched.
+and user-mode-visible state. A kernel driver can read MSRs, and MSRs are where
+a hypervisor is easiest to spot, because the guest's view of them is
+synthesized rather than fetched. Vanguard's `vgk.sys` is such a driver.
 
 "VMAware 0/83" therefore says nothing about this surface. This document
 audits it directly.
@@ -13,7 +13,7 @@ audits it directly.
 Two independent measurements, because either alone is misleading.
 
 **Dynamic.** AMD SVM intercepts MSRs through a permission bitmap (MSRPM) that
-KVM allocates with `memset(pm, 0xff, ...)` — *everything intercepted* — and
+KVM allocates with `memset(pm, 0xff, ...)`, so everything starts intercepted,
 then clears for the MSRs it wants native. Every intercepted access reaches the
 `kvm_msr` tracepoint and carries the value KVM returned. Natively passed MSRs
 never appear, because there is no exit.
@@ -32,7 +32,7 @@ One boot, `kvm_msr` with no filter:
 ```
 
 The busiest are `EFER` (120,947), `TSC` (15,135), `APIC_BASE` (13,991) and
-`MCG_CAP` (1,364). During `DriverEntry` itself the count is **zero** — `vgk`
+`MCG_CAP` (1,364). During `DriverEntry` itself the count is **zero**: `vgk`
 touches no MSR at all before returning `0xC0000365`, so none of this is the
 current refusal. It is what a driver *could* use.
 
@@ -78,8 +78,8 @@ returning `0xbe702111` is the classic example and has been a KVM fingerprint
 for years.
 
 The SYSCFG row is the most self-contradictory: CPUID leaf `0x8000000A` is
-passed through and advertises SVM, while `SYSCFG.SVME` — the bit that says
-SVM is turned on — reads 0.
+passed through and advertises SVM, while `SYSCFG.SVME`, the bit that says SVM
+is turned on, reads 0.
 
 ## Fix
 
@@ -105,13 +105,13 @@ emulator's own bookkeeping is unchanged.
 ## Residual, and not a bug
 
 These must be virtualized and always will be: `TSC`, `EFER`, `APIC_BASE`,
-the MTRRs, and `MCG_CAP`. Their values are *plausible* — they are consistent
-with a real machine — and any hypervisor, Hyper-V included, shows the same.
-The difference from the table above is that the table held values which are
+the MTRRs, and `MCG_CAP`. Their values are *plausible*, consistent with a
+real machine, and any hypervisor, Hyper-V included, shows the same. The
+difference from the table above is that the table held values which are
 *impossible*, and impossibility is what a detector looks for.
 
 One inherent asymmetry remains: `RDMSR EFER` costs an exit (~1 µs) while
 `RDMSR 0x8B` is native (~50 ns), so a driver can time the two against each
 other. It cannot be removed without giving up per-vCPU EFER, and it proves
-only "some hypervisor", not which — which is the same conclusion the driver
+only "some hypervisor", not which. That is the same conclusion the driver
 already reaches from `CPUID`.

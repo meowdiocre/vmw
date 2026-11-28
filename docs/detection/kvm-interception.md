@@ -57,5 +57,5 @@ VM detections: 1/83
 ```
 
 VBS and HVCI stay on (`VBS=2`, `SecurityServicesRunning=2`); no
-VBS/HVCI change is involved. The remaining detection is
-[timing anomalies](timing.md).
+VBS/HVCI change is involved. The timing check was the last one left; it is
+clean now. See [Timing](timing.md).

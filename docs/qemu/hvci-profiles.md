@@ -90,6 +90,9 @@ the VBS profiles to 0/83.
 - Repeated hard destroys leave the NTFS volume dirty; the next boot spends
   minutes in repair and never reaches WinRM. Use `shutdown /s` before a module
   swap.
+- The hypervisor can still launch with `hypervisorlaunchtype=0` and VBS off in
+  the hive. Renaming `hvix64.exe` and `hvax64.exe` in `C:\Windows\System32` is
+  the only reliable gate.
 - `virsh shutdown` **suspends** this guest. Use `shutdown /s` from inside or
   `virsh destroy`.
 - `kvm-amd.ko` needs `ccp` loaded first, and `modprobe -r kvm_amd` can drop it:

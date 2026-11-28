@@ -1,8 +1,10 @@
 # Profiles
 
-Each VM has a YAML profile in `configs/`. The schema in
-`python/vmw/profiles/schema.py` defines which settings each profile accepts.
-To create or edit a profile, run:
+Each VM has a YAML profile in `configs/`. The guest security profiles (`full`,
+`baremetal`) are a different thing: see [VBS and HVCI](../qemu/hvci-profiles.md).
+
+The schema in `python/vmw/profiles/schema.py` defines which settings each
+profile accepts. To create or edit a profile, run:
 
 ```console
 $ vmw profile new <name>

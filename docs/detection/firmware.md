@@ -53,4 +53,5 @@ VM detections: 1/83
 ===== CONCLUSION: Running on bare metal =====
 ```
 
-The remaining detection is [timing anomalies](timing.md).
+The timing check was the last one left; it is clean now. See
+[Timing](timing.md).

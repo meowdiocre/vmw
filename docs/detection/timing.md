@@ -1,22 +1,25 @@
 # Timing
 
-VMAware's 2.8.2 `SYSTEM_TIMERS` and `TIMING` checks are clean on the
-guest. Current-main `VM::TIMER` ("timing anomalies") uses a different
-method: a cache-based software clock running on a second vCPU measures a
-serialized instruction or `CPUID` and compares the `CPUID` latency with a
-reference instruction. Under the [Hyper-V host state](hyper-v-host.md) the
-ratio threshold is 200. The check's own comment notes that non-1:1 vCPU
-pinning inflates the ratio.
+VMAware's `TIMER` check ("timing anomalies") uses a cache-based counter on a
+second vCPU. It times `CPUID` against a fence instruction and compares the
+ratio with a threshold: 2.75 normally, 200 when the guest looks like a Hyper-V
+host.
 
-## Measured state
+The check has two branches, and each needs its own fix:
 
-- vCPUs are pinned 1:1 to distinct physical cores: vCPU 0-7 to host
-  `0,2,4,6,8,10,12,14` and vCPU 8-15 to `1,3,5,7,9,11,13,15`. The
-  original `<vcpupin>` mapped vCPU pairs onto SMT sibling pairs.
-- The host's `scaling_governor` is `performance`.
-- With both applied the check still reports DETECTED. The remaining
-  difference is the nested VBS path: every guest `CPUID` is emulated by
-  the L1 Hyper-V, so its latency includes the L1's #VMEXIT and emulation
-  cost. Pinning and frequency scaling do not remove that cost.
+| Branch | Compares | Threshold |
+|---|---|---|
+| CPUID | `CPUID` leaf 0 against `lfence` | 200 |
+| Exception | hardware `#DB` against a software raise | 2.5 |
 
-Current total: `1/83`, conclusion "Running on bare metal".
+When the guest runs its own hypervisor, both exits go L0 to L1 and back. The
+leaf 0 and `#DB` handlers in
+[`kvm-native-leaf0-and-db.mypatch`](../qemu/hvci-profiles.md) answer them in
+L0 instead.
+
+## Result
+
+`0/83`, "Running on bare metal", with VBS and HVCI on.
+
+vCPU pinning is 1:1 (vCPU 0-7 to host `0,2,4,6,8,10,12,14`, vCPU 8-15 to
+`1,3,5,7,9,11,13,15`) and the host governor is `performance`. Both stay set.
