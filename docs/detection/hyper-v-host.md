@@ -31,3 +31,42 @@ the L1 hypercall-page address (`0xfffff8…`). None used a user-mode stub
 address.
 
 See the [detection index](index.md) for how each check handles this state.
+
+## Verified fix: guest level 1 → 0 (2026-11-28)
+
+Measured on the live guest: leaf `0x40000006` EAX `0x081204AE` gives
+EAX bits 10–13 = 1, so `is_hyperv_nested()` returned true and
+`hyper_x()` returned `HYPERV_NESTED_VM`. That branch is evaluated before
+the root-partition test, so the `HalH` and measured-boot conditions were
+never reached and no exemption applied. Eight checks fired.
+
+The level was 1 because the domain XML advertised a parent hypervisor to
+Windows: `<feature policy='require' name='hypervisor'/>` forced CPUID
+leaf 1 ECX bit 31 on, and `<hyperv mode='custom'>` made KVM publish
+Hyper-V leaves, so L1 Hyper-V classified itself as nested.
+
+Removing three things fixed it:
+
+- `<hyperv mode='custom'><relaxed state='on'/></hyperv>` from `<features>`
+- `<feature policy='require' name='hypervisor'/>` from `<cpu>`
+- both `<timer name='hypervclock' present='yes'/>` entries (`hypervclock`
+  requires `hv-time`)
+
+After the change leaf `0x40000006` EAX reads `0x081200AE` (level 0), and
+the Hyper-V leaves are still present (`Microsoft Hv`, max `0x4000000C`,
+root bit set) because VBS's own Hyper-V now supplies them as a root
+partition. `VBS_Status=2 Running=2 Configured=2` and Secure Boot stayed
+on. VMAware current-main went from 8/83 to **1/83**, `VM likeliness`
+100% → 45%, conclusion "Running on bare metal".
+
+The remaining detection is `timing anomalies`. Its prescribed remedy is
+already in place here: vCPUs pinned one per physical core plus their SMT
+siblings, and the host governor is `performance` on all 16 CPUs.
+
+## Benchmark hygiene
+
+Run VMAware in the interactive session (session 1), not over WinRM. In
+session 0 `gpu_capabilities()` opens a service desktop whose display
+driver lacks `CM_GAMMA_RAMP`, so `virtual GPUs` reports detected and the
+count is off by one. The interactive token is also filtered, so a
+scheduled task's batch file must write under `C:\Users\vmw\`, not `C:\`.
