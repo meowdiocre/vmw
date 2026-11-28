@@ -1,0 +1,81 @@
+diff --git a/arch/x86/kvm/mmu/mmu.c b/arch/x86/kvm/mmu/mmu.c
+index 729240bc0..87f307aad 100644
+--- a/arch/x86/kvm/mmu/mmu.c
++++ b/arch/x86/kvm/mmu/mmu.c
+@@ -6388,12 +6388,76 @@ static int kvm_mmu_write_protect_fault(struct kvm_vcpu *vcpu, gpa_t cr2_or_gpa,
+ 	return RET_PF_EMULATE;
+ }
+ 
++/*
++ * --- vgk read-tracking (out-of-tree diagnostic) -------------------------
++ *
++ * AMD NPT has no read-disable bit, so a mapped page cannot be read-trapped
++ * directly.  Instead: on enable, zap the SPTEs covering the tracked GFN
++ * window, so the first access to each tracked page takes a page fault.  The
++ * fault is logged here with the faulting GPA and the guest RIP, then handled
++ * normally and the page is mapped, so each page is logged at most once and
++ * steady-state behaviour is unchanged.
++ *
++ *   vgk_track=1 vgk_track_start=<gfn> vgk_track_count=<pages>
++ */
++bool __read_mostly vgk_track_enabled;
++u64 __read_mostly vgk_track_gfn_start;
++unsigned int __read_mostly vgk_track_count;
++static bool vgk_track_was_on;
++static unsigned long *vgk_track_logged;
++static DEFINE_MUTEX(vgk_track_lock);
++
++module_param_named(vgk_track, vgk_track_enabled, bool, 0644);
++module_param_named(vgk_track_start, vgk_track_gfn_start, ullong, 0644);
++module_param_named(vgk_track_count, vgk_track_count, uint, 0644);
++
++void kvm_zap_gfn_range(struct kvm *kvm, gfn_t gfn_start, gfn_t gfn_end);
++
++static void vgk_track_maybe_rearm(struct kvm *kvm)
++{
++	mutex_lock(&vgk_track_lock);
++	if (vgk_track_enabled != vgk_track_was_on) {
++		vgk_track_was_on = vgk_track_enabled;
++		kfree(vgk_track_logged);
++		vgk_track_logged = NULL;
++		if (vgk_track_enabled && vgk_track_count) {
++			vgk_track_logged =
++				bitmap_zalloc(vgk_track_count, GFP_KERNEL);
++			if (vgk_track_logged)
++				kvm_zap_gfn_range(kvm, vgk_track_gfn_start,
++					vgk_track_gfn_start + vgk_track_count);
++		}
++	}
++	mutex_unlock(&vgk_track_lock);
++}
++
++static void vgk_track_note(struct kvm_vcpu *vcpu, gpa_t gpa, u64 error_code)
++{
++	u64 gfn = gpa >> PAGE_SHIFT;
++	unsigned long idx;
++
++	if (!vgk_track_logged || !vgk_track_count || gfn < vgk_track_gfn_start)
++		return;
++	idx = (unsigned long)(gfn - vgk_track_gfn_start);
++	if (idx >= vgk_track_count)
++		return;
++	if (test_and_set_bit(idx, vgk_track_logged))
++		return;
++	pr_info("vgk_track gpa=0x%llx gfn=0x%llx rip=0x%lx err=0x%llx\n",
++		(u64)gpa, gfn, kvm_rip_read(vcpu), error_code);
++}
++
+ int noinline kvm_mmu_page_fault(struct kvm_vcpu *vcpu, gpa_t cr2_or_gpa, u64 error_code,
+ 		       void *insn, int insn_len)
+ {
+ 	int r, emulation_type = EMULTYPE_PF;
+ 	bool direct = vcpu->arch.mmu->root_role.direct;
+ 
++	if (unlikely(vgk_track_enabled || vgk_track_was_on))
++		vgk_track_maybe_rearm(vcpu->kvm);
++	if (unlikely(vgk_track_logged))
++		vgk_track_note(vcpu, cr2_or_gpa, error_code);
++
+ 	if (WARN_ON_ONCE(!VALID_PAGE(vcpu->arch.mmu->root.hpa)))
+ 		return RET_PF_RETRY;
+ 
