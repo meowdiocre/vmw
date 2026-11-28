@@ -28,11 +28,17 @@ read fault, not KVM's write fault inside the instruction. Details in
 The [FIRMWARE](detection/firmware.md) check is why `patches/QEMU/` holds seven
 AML patches.
 
-## Two detectors
+## Other gates
 
-The table above is VMAware only. [swtpm-detector][swtpmd] is a second one, and
-it rejects this guest at the EK certificate chain. No profile changes that.
-`scripts/tpm_verify.sh` runs it. See [EK certificates](tpm/ek-certificates.md).
+The table above is VMAware only. Two other checks matter more.
+
+`scripts/vgk_status.sh` reports whether Vanguard's driver loaded. It doesn't.
+`vgk` sits `STOPPED` with the loader error on every profile. See
+[security profiles](qemu/hvci-profiles.md).
+
+[swtpm-detector][swtpmd] rejects this guest at the EK certificate chain, and
+no profile changes that. `scripts/tpm_verify.sh` runs it. See
+[EK certificates](tpm/ek-certificates.md).
 
 [swtpmd]: https://github.com/NotRequiem/swtpm-detector
 

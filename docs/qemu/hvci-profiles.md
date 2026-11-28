@@ -46,6 +46,21 @@ None of this changes Vanguard's mind. `vgk` returns `0xC0000365` in every
 configuration above. Its load window is about 5 s of `START_PENDING`, and a
 task query inside that window returns `267009`, not success.
 
+`scripts/vgk_status.sh` reports whether the driver actually loaded, and that is
+the only score that counts:
+
+```console
+$ scripts/vgk_status.sh
+vgk: STOPPED, win32 exit 31
+the loader refused it (ERROR_GEN_FAILURE)
+vgc: STOPPED
+```
+
+`vgk` is `BOOT_START` with `ErrorControl` set to `IGNORE`. A refused load
+therefore leaves nothing in the event log. The stopped service is the whole
+signal, and it is there on every profile. A guest that scores 0 of 83 and a
+guest that loads `vgk` are two different things.
+
 ## Kernel patches
 
 Two patches cover the CPUID and `#DB` paths. Both expose writable module
