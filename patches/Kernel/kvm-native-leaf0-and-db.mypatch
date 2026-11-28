@@ -1,0 +1,142 @@
+diff --git a/arch/x86/kvm/svm/svm.c b/arch/x86/kvm/svm/svm.c
+--- a/arch/x86/kvm/svm/svm.c
++++ b/arch/x86/kvm/svm/svm.c
+@@ -141,6 +141,32 @@
+ MODULE_PARM_DESC(svm_native_cpuid, "Clear the CPUID intercept for native CPUID passthrough");
+ 
+ /*
++ * A nested CPUID exit costs an L0->L1->L0 round trip: the guest's own
++ * hypervisor intercepts CPUID, so L0 has to hand the exit to L1 and wait for
++ * L1 to resume L2.  Leaf 0 is invariant for the lifetime of the guest - it
++ * reports the highest basic leaf and the vendor string, neither of which L1
++ * can alter - so L0 can answer it and re-enter the guest directly.
++ *
++ * Disable to forward leaf 0 to L1 like every other leaf.
++ */
++static bool svm_cpuid_leaf0_native = true;
++module_param(svm_cpuid_leaf0_native, bool, 0644);
++MODULE_PARM_DESC(svm_cpuid_leaf0_native,
++		 "Answer CPUID leaf 0 in L0 instead of forwarding it to L1");
++
++/*
++ * The guest's own hypervisor intercepts #DB for the partitions it runs, so
++ * every single-step exception takes an L0->L1->L0 round trip.  L0 already
++ * delivers #DB natively to L1 (init_vmcb() clears the intercept), and doing
++ * the same for L2 is consistent with that.
++ *
++ * Disable to honour L1's exception bitmap as given.
++ */
++bool svm_native_db = true;
++module_param(svm_native_db, bool, 0644);
++MODULE_PARM_DESC(svm_native_db, "Deliver #DB to L2 without an L1 round trip");
++
++/*
+  * CPU-generation override.  Only the family and model fields of leaves 1 and
+  * 0x80000001 are rewritten; every other leaf and every other bit still comes
+  * from the hardware, so this tests whether a consumer is looking at the CPU
+@@ -3759,6 +3785,22 @@
+ 
+ }
+ 
++/*
++ * True when the exit in the current VMCB is a CPUID for leaf 0 and L0 is
++ * configured to answer it itself.  Callers still have to verify that a CPUID
++ * entry for leaf 0 exists.
++ */
++static bool svm_is_cpuid_leaf0(struct kvm_vcpu *vcpu)
++{
++	if (!svm_cpuid_leaf0_native)
++		return false;
++
++	if (to_svm(vcpu)->vmcb->control.exit_code != SVM_EXIT_CPUID)
++		return false;
++
++	return kvm_register_read(vcpu, VCPU_REGS_RAX) == 0;
++}
++
+ static int svm_handle_exit(struct kvm_vcpu *vcpu, fastpath_t exit_fastpath)
+ {
+ 	struct vcpu_svm *svm = to_svm(vcpu);
+@@ -3775,6 +3817,14 @@
+ 	if (is_guest_mode(vcpu)) {
+ 		int vmexit;
+ 
++		/*
++		 * Answer leaf 0 here rather than handing the exit to L1.  This
++		 * is only reached when NextRIP is unavailable; the common case
++		 * is handled by svm_exit_handlers_fastpath().
++		 */
++		if (svm_is_cpuid_leaf0(vcpu))
++			return kvm_emulate_cpuid(vcpu);
++
+ 		trace_kvm_nested_vmexit(vcpu, KVM_ISA_SVM);
+ 
+ 		vmexit = nested_svm_exit_special(svm);
+@@ -4449,9 +4499,32 @@
+ 	if (!nrips || !control->next_rip)
+ 		return EXIT_FASTPATH_NONE;
+ 
+-	if (is_guest_mode(vcpu))
+-		return EXIT_FASTPATH_NONE;
++	/*
++	 * Answer a nested CPUID leaf 0 exit in L0 and re-enter the guest
++	 * directly, instead of forwarding the exit to L1 and waiting for L1
++	 * to resume L2.
++	 */
++	if (is_guest_mode(vcpu)) {
++		struct kvm_cpuid_entry2 *entry;
+ 
++		if (!svm_is_cpuid_leaf0(vcpu))
++			return EXIT_FASTPATH_NONE;
++
++		entry = kvm_find_cpuid_entry(vcpu, 0);
++		if (!entry)
++			return EXIT_FASTPATH_NONE;
++
++		kvm_register_write(vcpu, VCPU_REGS_RAX, entry->eax);
++		kvm_register_write(vcpu, VCPU_REGS_RBX, entry->ebx);
++		kvm_register_write(vcpu, VCPU_REGS_RCX, entry->ecx);
++		kvm_register_write(vcpu, VCPU_REGS_RDX, entry->edx);
++		svm->next_rip = control->next_rip;
++		kvm_register_write(vcpu, VCPU_REGS_RIP, control->next_rip);
++		svm_set_interrupt_shadow(vcpu, 0);
++
++		return EXIT_FASTPATH_REENTER_GUEST;
++	}
++
+ 	switch (control->exit_code) {
+ 	case SVM_EXIT_MSR:
+ 		if (!control->exit_info_1)
+diff --git a/arch/x86/kvm/svm/svm.h b/arch/x86/kvm/svm/svm.h
+--- a/arch/x86/kvm/svm/svm.h
++++ b/arch/x86/kvm/svm/svm.h
+@@ -51,6 +51,9 @@
+ extern bool vnmi;
+ extern int lbrv;
+ 
++/* nested.c clears L1's #DB intercept for L2 when this is set; see svm.c. */
++extern bool svm_native_db;
++
+ extern int tsc_aux_uret_slot __ro_after_init;
+ 
+ extern struct kvm_x86_ops svm_x86_ops __initdata;
+diff --git a/arch/x86/kvm/svm/nested.c b/arch/x86/kvm/svm/nested.c
+--- a/arch/x86/kvm/svm/nested.c
++++ b/arch/x86/kvm/svm/nested.c
+@@ -456,6 +456,16 @@
+ 	nested_svm_sanitize_intercept(vcpu, to, SKINIT);
+ 	nested_svm_sanitize_intercept(vcpu, to, RDPRU);
+ 
++	/*
++	 * Deliver #DB natively to L2.  L1 intercepts #DB for the partitions it
++	 * runs, which makes every single-step exception an L0->L1->L0 round
++	 * trip; L0 already delivers #DB natively to L1 itself, so treat L2 the
++	 * same way.  Only the exception vector is affected - the rest of L1's
++	 * bitmap is honoured as given.
++	 */
++	if (svm_native_db)
++		to->intercepts[INTERCEPT_EXCEPTION] &= ~(1U << DB_VECTOR);
++
+ 	/* Always clear SVM_NESTED_CTL_NP_ENABLE if the guest cannot use NPTs */
+ 	to->nested_ctl          = from->nested_ctl;
+ 	if (!guest_cpu_cap_has(vcpu, X86_FEATURE_NPT))

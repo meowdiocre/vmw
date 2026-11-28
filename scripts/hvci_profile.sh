@@ -1,34 +1,35 @@
 #!/usr/bin/env bash
-# Switch the guest between security profiles.
+# Switch the guest between the two security profiles.
 #
 #   full        VBS + HVCI + Hyper-V role      Windows runs on an L1 hypervisor
-#   hvci-off    VBS on, HVCI off               still an L1 hypervisor
-#   hyperv      hypervisor on, VBS/HVCI off    Hyper-V root partition without
-#                                              VTL1, so no nested VTL switching
 #   baremetal   everything off                 no L1 hypervisor, CPUID passes
 #                                              straight through to KVM
-#   vbs-off     VBS/HVCI off, role untouched
-#   auto        pick the profile from the live svm_native_cpuid setting
 #
-# `hyperv` exists because VBS is what costs: with VBS on, every CPUID exit
-# takes the nested forwarding path (nested_svm_vmexit -> L1 -> re-execute),
-# which is what blows VMAware's cpuid/fence latency ratio past its 200
-# threshold. Hyper-V without VBS still gives HVBIT=1 and HYPERV_HOST, but
-# there is no VTL1, so CPUID exits take KVM's cheap kvm_emulate_cpuid path.
+# Both reach 0/83 on VMAware with the patched KVM. Getting there needed two
+# independent fixes, because a guest that runs its own hypervisor pays an
+# L0->L1->L0 round trip for two different exits:
+#
+#   - CPUID, which blew VMAware's cpuid/fence latency ratio past its 200
+#     threshold, and
+#   - #DB, which tripped the separate exception-ratio check
+#     (best_db / best_api >= 2.5).
+#
+# patches/Kernel/kvm-native-leaf0-and-db.mypatch answers both in L0. Fixing
+# only the first leaves the score at 1/83.
 #
 # The hypervisor is gated by BOTH the BCD (element 25000020) and the SYSTEM
 # hive (EnableVirtualizationBasedSecurity). 25000020 = 0 alone is not enough:
 # a guest with VBS still enabled in the hive launches the hypervisor and spins
-# in VTL switching with no network. This script now owns both.
+# in VTL switching with no network. This script owns both.
 #
-# The guest profile and the CPUID mode are two halves of one story and are
-# kept in step here:
+# The profile and the CPUID mode are two halves of one story and are kept in
+# step here:
 #
-#   CPUID intercepted (svm_native_cpuid=N)  -> the guest is emulated, so it
-#       must present itself as a Hyper-V root partition: VBS + HVCI on, HVBIT
-#       set, and CPUID differences are explained by the guest's own hypervisor.
-#   CPUID native      (svm_native_cpuid=Y)  -> no hypervisor in the guest at
-#       all: VBS + HVCI off and every CPUID leaf is the hardware's.
+#   full       -> svm_native_cpuid=N  the guest is emulated, so it presents
+#                 itself as a Hyper-V root partition: VBS + HVCI on, HVBIT
+#                 set, and CPUID differences are explained by its hypervisor.
+#   baremetal  -> svm_native_cpuid=Y  no hypervisor in the guest at all: VBS
+#                 and HVCI off and every CPUID leaf is the hardware's.
 #
 # Mixing them is the failure mode worth avoiding: native CPUID with VBS on
 # leaves the guest's Hyper-V unable to see CPUID, and intercepted CPUID with
@@ -42,24 +43,15 @@
 # HVCI at startup and the DeviceGuard values are CI-protected while HVCI runs.
 # Editing the SYSTEM hive offline is the only change that holds.
 #
-# usage: sudo hvci_profile.sh full|hvci-off|baremetal|vbs-off [domain]
+# usage: sudo hvci_profile.sh full|baremetal [domain]
 # Requires: qemu-nbd, cryptsetup (bitlk), ntfs3, python3-hivex.
 # The BitLocker volume uses a clear-key VMK, so no passphrase is needed.
 set -euo pipefail
 
-PROFILE=${1:?usage: $0 full|hvci-off|hyperv|baremetal|vbs-off|auto [domain]}
+PROFILE=${1:?usage: $0 full|baremetal [domain]}
 DOMAIN=${2:-aptwannabe}
 CPUID_PARAM=/sys/module/kvm_amd/parameters/svm_native_cpuid
 
-if [[ $PROFILE == auto ]]; then
-  NATIVE=$(cat "$CPUID_PARAM" 2>/dev/null || true)
-  case "$NATIVE" in
-    Y) PROFILE=baremetal ;;
-    N) PROFILE=full ;;
-    *) echo "auto: cannot read $CPUID_PARAM (is kvm_amd loaded?)" >&2; exit 1 ;;
-  esac
-  echo "auto: svm_native_cpuid=$NATIVE -> profile=$PROFILE"
-fi
 DISK=/var/lib/libvirt/images/APTWannabe-win11.vbs-recovery.qcow2
 NBD=/dev/nbd0
 MAP=b3
@@ -67,10 +59,7 @@ MNT=/mnt/n3
 
 case "$PROFILE" in
   full)      VBS=1; HVCI=1; KG=1; NOHV=0; BCD_HV=1 ;;
-  hvci-off)  VBS=1; HVCI=0; KG=1; NOHV=0; BCD_HV=1 ;;
-  hyperv)    VBS=0; HVCI=0; KG=0; NOHV=0; BCD_HV=1 ;;
   baremetal) VBS=0; HVCI=0; KG=0; NOHV=1; BCD_HV=0 ;;
-  vbs-off)   VBS=0; HVCI=0; KG=0; NOHV=0; BCD_HV= ;;
   *) echo "unknown profile: $PROFILE" >&2; exit 2 ;;
 esac
 
@@ -180,21 +169,16 @@ fi
 cleanup
 trap - EXIT
 
-# Keep the CPUID mode in step with the profile. `vbs-off` leaves the Hyper-V
-# role alone, so whether an L1 hypervisor is running is decided by the BCD and
-# not by anything this script can see; it does not touch the parameter.
+# Keep the CPUID mode in step with the profile.
 case "$PROFILE" in
-  full|hvci-off|hyperv) WANT_CPUID=N ;;
-  baremetal)            WANT_CPUID=Y ;;
-  *)                    WANT_CPUID= ;;
+  full)      WANT_CPUID=N ;;
+  baremetal) WANT_CPUID=Y ;;
 esac
-if [[ -n ${WANT_CPUID:-} ]]; then
-  if [[ -w $CPUID_PARAM ]]; then
-    echo "$WANT_CPUID" > "$CPUID_PARAM"
-    echo "svm_native_cpuid=$(cat "$CPUID_PARAM") (intercept $([[ $WANT_CPUID == N ]] && echo set || echo clear))"
-  else
-    echo "warning: kvm_amd not loaded, set svm_native_cpuid=$WANT_CPUID before starting" >&2
-  fi
+if [[ -w $CPUID_PARAM ]]; then
+  echo "$WANT_CPUID" > "$CPUID_PARAM"
+  echo "svm_native_cpuid=$(cat "$CPUID_PARAM") (intercept $([[ $WANT_CPUID == N ]] && echo set || echo clear))"
+else
+  echo "warning: kvm_amd not loaded, set svm_native_cpuid=$WANT_CPUID before starting" >&2
 fi
 
 virsh -c qemu:///system start "$DOMAIN" >/dev/null

@@ -35,9 +35,13 @@ VMAware runs in the interactive session, never over WinRM.
 | Profile | KVM | VMAware | `vgk` |
 |---|---|---|---|
 | `full` | stock | 1/83, bare metal | `0xC0000365` |
-| `hvci-off` | stock | 1/83, bare metal | `0xC0000365` |
 | `baremetal`, intercept kept | patched, `svm_native_cpuid=N` | 2/83, unknown VM | `0xC0000365` |
 | `baremetal`, native CPUID | patched, `svm_native_cpuid=Y` | **0/83, 0% likeliness** | `0xC0000365` |
+| `full` | patched, leaf 0 + native #DB | **0/83, 0% likeliness** | `0xC0000365` |
+
+With `full` the guest reports `VBSStatus=2`, `ServicesRunning=2` (HVCI) and
+`HypervisorPresent=True` while VMAware scores 0/83, so the score is not
+bought by turning the features off.
 
 **No profile changes the driver's verdict.** The load fails identically from
 a state VMAware scores as 0/83 bare metal.
@@ -123,6 +127,47 @@ Verified with the `kvm_msr` tracepoint on `ecx == 0x179`: every boot read
 returns `0x107`. Note the trace prints the MSR in hex without a `0x` prefix
 (`msr_read 179 = 0x107`), and reloading `kvm.ko` resets tracefs, so the
 filter has to be armed after the module load.
+
+## Nested CPUID and #DB
+
+`patches/Kernel/kvm-native-leaf0-and-db.mypatch`. Two exits have to be
+answered in L0 once the guest runs its own hypervisor, and they are
+independent: fixing either one alone leaves the score at 1/83.
+
+### CPUID leaf 0
+
+VMAware times `CPUID` with `eax = 0` against an `lfence` fence, using a
+counter incremented by a second thread, and compares the ratio against 200
+when `hyper_x() == HYPERV_HOST`. With VBS on, every CPUID was forwarded
+L0 -> L1 -> L0. Leaf 0 is invariant — the highest basic leaf and the vendor
+string, neither of which L1 can alter — so L0 answers it and re-enters the
+guest through `EXIT_FASTPATH_REENTER_GUEST`.
+
+| `svm_cpuid_leaf0_native` | where it is answered | ratio (trimmed mean) |
+|---|---|---|
+| `N` | forwarded to L1 | 909.6 |
+| `Y` | `svm_handle_exit()` | 182.8 |
+| `Y` | exit fastpath, re-enter | 79.8 (best-of-5: 109.0) |
+
+The fastpath also skips `kvm_emulate_cpuid()`, which would otherwise run
+`get_rflags()`, the PMU retirement accounting and a fresh CPUID lookup.
+
+### #DB
+
+VMAware's second branch compares `best_db_l / best_api_l` against 2.5, where
+the numerator is a real hardware `#DB` (`execute_db()` sets TF and runs a
+`nop`). L1 intercepts `#DB` for the partitions it runs, so every single-step
+took the same L0 -> L1 -> L0 round trip. `svm_native_db` clears that one bit
+from L1's exception bitmap when it is copied into the nested VMCB; the rest
+of the bitmap is honoured as given. This is the change that takes the VBS
+profiles from 1/83 to 0/83.
+
+Both knobs are writable at runtime and applied on the next VMRUN:
+
+```bash
+echo N > /sys/module/kvm_amd/parameters/svm_cpuid_leaf0_native
+echo N > /sys/module/kvm_amd/parameters/svm_native_db
+```
 
 ## Operational notes
 
