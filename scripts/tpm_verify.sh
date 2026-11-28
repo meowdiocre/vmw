@@ -1,28 +1,43 @@
 #!/usr/bin/env bash
 # Run NotRequiem's swtpm-detector against the guest TPM.
 #
-#   tpm_verify.sh
+#   tpm_verify.sh              run the detector as-is
+#   tpm_verify.sh --trust-ca   install the host swtpm-localca as a guest root
+#                              first, then run the detector
 #
-# The tool asks Windows for the endorsement key, pulls the EK certificate
-# out of NV-RAM, then tries to chain that certificate to a Microsoft TPM
-# root from TrustedTpm.cab. A software TPM has no vendor-issued EK, so the
-# chain cannot be built and the verdict is "not trusted".
+# The tool asks Windows for the endorsement key, pulls the EK certificate out
+# of NV-RAM, and walks that certificate to a trust anchor. It accepts an
+# anchor from either the downloaded TrustedTpm.cab or the machine ROOT store
+# (cert_is_trusted_root, crypto.c), and build_candidate_issuer_store imports
+# the system ROOT and CA stores into its candidate set. So the CA that signed
+# the EK certificate only has to be a trusted root inside the guest.
 #
-# That is the point of running it. The check is not a VMAware check and no
-# VMAware score covers it. See docs/tpm/ek-certificates.md.
+# swtpm_setup signs the EK certificate with swtpm-localca, which lives on the
+# host at /var/lib/swtpm-localca/issuercert.pem. --trust-ca pushes that
+# certificate into LocalMachine\Root, and the chain then terminates there.
 #
-# The guest needs an administrator account, WinRM, and working egress: the
-# tool downloads TrustedTpm.cab from go.microsoft.com itself.
+# Without --trust-ca the verdict is "not trusted", which is the honest result
+# for a guest that has not been prepared.
 #
 # Exit status: 0 when the tool calls the TPM legit, 1 when it rejects it,
 # 2 when the tool could not run.
 set -euo pipefail
+
+TRUST_CA=0
+for a in "$@"; do
+    case "$a" in
+        --trust-ca) TRUST_CA=1 ;;
+        -h|--help) sed -n '2,20p' "$0"; exit 0 ;;
+        *) echo "unknown option: $a" >&2; exit 2 ;;
+    esac
+done
 
 GUEST=${GUEST:-192.168.122.85}
 HOSTIP=${HOSTIP:-192.168.122.1}
 PORT=${PORT:-8978}
 GUEST_USER=${GUEST_USER:-vmw}
 GUEST_PASS=${GUEST_PASS:-aptwannabe}
+SWTPM_CA=${SWTPM_CA:-/var/lib/swtpm-localca/issuercert.pem}
 
 URL=https://github.com/NotRequiem/swtpm-detector/releases/download/v5.2/swtpm-dtc.exe
 SHA=f605ce925dc876e3e9aad176fc3c0347d468423b72dfb6d10b6b2e49843a810a
@@ -39,13 +54,11 @@ root, port = sys.argv[1], int(sys.argv[2])
 class H(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         name = os.path.basename(self.path)
-        if name == 'verify.ps1':
-            data = open(os.path.join(root, 'verify.ps1'), 'rb').read()
-        elif name == 'swtpm-dtc.exe':
-            data = open(os.path.join(root, 'swtpm-dtc.exe'), 'rb').read()
-        else:
+        p = os.path.join(root, name)
+        if name not in ('verify.ps1', 'swtpm-dtc.exe', 'swtpm-localca.cer') or not os.path.exists(p):
             self.send_error(404)
             return
+        data = open(p, 'rb').read()
         self.send_response(200)
         self.send_header('Content-Length', str(len(data)))
         self.end_headers()
@@ -70,6 +83,19 @@ echo "$SHA  $TMP/swtpm-dtc.exe" | sha256sum -c --quiet - || {
     exit 2
 }
 
+if [[ $TRUST_CA -eq 1 ]]; then
+    if [[ -r $SWTPM_CA ]]; then
+        cp "$SWTPM_CA" "$TMP/ca.pem"
+    else
+        sudo -n cat "$SWTPM_CA" > "$TMP/ca.pem" 2>/dev/null || {
+            echo "cannot read $SWTPM_CA (run with sudo)" >&2
+            exit 2
+        }
+    fi
+    openssl x509 -in "$TMP/ca.pem" -outform DER -out "$TMP/swtpm-localca.cer"
+    echo "trusting $(openssl x509 -in "$TMP/ca.pem" -noout -subject)"
+fi
+
 cat > "$TMP/verify.ps1" <<PS1
 \$ErrorActionPreference = 'Continue'
 \$log = 'C:\Tools\swtpm-verify.txt'
@@ -78,6 +104,13 @@ New-Item -ItemType Directory -Force -Path 'C:\Tools' | Out-Null
 Set-Content -Path \$log -Value ''
 trap { L ("TRAP: " + \$_.Exception.Message) }
 try {
+  if ($TRUST_CA -eq 1) {
+    Invoke-WebRequest -Uri 'http://$HOSTIP:$PORT/swtpm-localca.cer' -OutFile 'C:\Tools\swtpm-localca.cer' -UseBasicParsing
+    \$c = New-Object System.Security.Cryptography.X509Certificates.X509Certificate2('C:\Tools\swtpm-localca.cer')
+    \$s = New-Object System.Security.Cryptography.X509Certificates.X509Store('Root','LocalMachine')
+    \$s.Open('ReadWrite'); \$s.Add(\$c); \$s.Close()
+    L ("trusted root: " + \$c.Subject)
+  }
   Invoke-WebRequest -Uri 'http://$HOSTIP:$PORT/swtpm-dtc.exe' -OutFile 'C:\Tools\swtpm-dtc.exe' -UseBasicParsing
   \$p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','C:\Tools\swtpm-dtc.exe < nul > C:\Tools\swtpm-raw.txt 2>&1' -NoNewWindow -Wait -PassThru
   L ("exit: " + \$p.ExitCode)

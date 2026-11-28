@@ -36,8 +36,9 @@ The table above is VMAware only. Two other checks matter more.
 `vgk` sits `STOPPED` with the loader error on every profile. See
 [security profiles](qemu/hvci-profiles.md).
 
-[swtpm-detector][swtpmd] rejects this guest at the EK certificate chain, and
-no profile changes that. `scripts/tpm_verify.sh` runs it. See
+[swtpm-detector][swtpmd] is the other. It rejects this guest at the EK chain
+until `scripts/tpm_verify.sh --trust-ca` installs the signing CA as a guest
+root. After that both profiles pass. See
 [EK certificates](tpm/ek-certificates.md).
 
 [swtpmd]: https://github.com/NotRequiem/swtpm-detector

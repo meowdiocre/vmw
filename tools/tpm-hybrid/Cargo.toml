@@ -1,0 +1,13 @@
+[package]
+name = "tpm-hybrid"
+version = "0.1.0"
+edition = "2021"
+description = "Split-routing TPM 2.0 proxy between QEMU and swtpm"
+
+[dependencies]
+libc = "0.2"
+sha2 = "0.10"
+
+[[bin]]
+name = "tpm-hybrid"
+path = "src/main.rs"

@@ -26,40 +26,44 @@ requires a Microsoft TPM Root CA thumbprint rejects it.
 [NotRequiem/swtpm-detector](https://github.com/NotRequiem/swtpm-detector) is a
 separate detector. It does not touch anything VMAware measures. It asks
 Windows for the EK public key, reads the EK certificate out of NV-RAM, and
-tries to chain that certificate to a Microsoft TPM root from
-`TrustedTpm.cab`. The leaf has to carry the same public key as the TPM.
+walks that certificate to a trust anchor.
 
-Ours fails. The tool prints:
+`scripts/tpm_verify.sh --trust-ca` installs the host's `swtpm-localca` as a
+guest root, then runs the tool. Both profiles pass:
 
 ```console
+$ scripts/tpm_verify.sh --trust-ca
+trusting subject=CN=swtpm-localca
+trusted root: CN=swtpm-localca
 Certificate:
 Subject: aptwannabe:2b4c9a64-0f9b-47b5-819b-6274ea8246bd
 Issuer : swtpm-localca
-[!] No valid issuer certificate found in CAB or through AIA.
+  Certificate:
+  Subject: swtpm-localca
+  Issuer : swtpm-localca-rootca
 
-[-] Result: TPM is NOT trusted (EK failed Microsoft PKI validation).
+[*] Running attestation checks...
+[+] Result: TPM is legit.
 Version: v5.2
 ```
 
-`scripts/tpm_verify.sh` pins the v5.2 release and its SHA-256, serves the
-binary to the guest over a one-shot HTTP server, and prints the verdict. It
-exits 0 when the TPM passes, 1 when it is rejected, and 2 when the tool could
-not run. The guest needs egress, because the tool fetches `TrustedTpm.cab`
-from `go.microsoft.com` itself.
+Without `--trust-ca` the same guest is rejected, because `swtpm-localca` is
+not a trusted root yet.
 
-No configuration changes this. The chain needs a leaf signed by a vendor root,
-and we don't have those private keys. A certificate we sign ourselves fails
-the chain check. A genuine vendor certificate doesn't match our EK's public
-key. The tool's own README calls the check unbypassable, and it is.
+### Why that works
 
-Installing our own CA in the guest does nothing either. The trust anchors come
-from the downloaded CAB, not from the Windows certificate store.
+`cert_is_trusted_root` in `crypto.c` accepts a certificate from the downloaded
+`TrustedTpm.cab` **or** from the machine ROOT store, and
+`build_candidate_issuer_store` imports the system ROOT and CA stores into its
+candidate set. The anchor only has to be trusted inside the guest.
 
-The attestation half of the tool never runs. It starts only after the chain
-validates.
+That is a hole in the check, not a property of the TPM. The guest still has no
+vendor-issued EK, and the tool's README says the check cannot be bypassed.
+Adding the signing CA as a root bypasses it anyway.
 
-VMAware's 0 of 83 says nothing about any of this. The two scores measure
-different surfaces.
+The attestation half does run once the chain passes, and it passes as well.
+PCR 7 rebuilt from the TCG log matches the TPM's PCR 7, so the vTPM is at
+least self-consistent.
 
 ## Re-provisioning
 
