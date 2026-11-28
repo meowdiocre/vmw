@@ -63,6 +63,17 @@ The remaining detection is `timing anomalies`. Its prescribed remedy is
 already in place here: vCPUs pinned one per physical core plus their SMT
 siblings, and the host governor is `performance` on all 16 CPUs.
 
+It is also not a pinning problem. The check has two verdicts, and the one
+that fires is the CPUID one: `timer()` raises the threshold to 200 under
+`HYPERV_HOST` and compares CPUID latency against a reference instruction
+on the same core. Measured here, `CPUID1_AVG=20120` against
+`RDTSCP_PAIR_AVG=55` gives a ratio of **366**, so it fails by a wide
+margin. The host itself measures 133/54 = 2.46, so each CPUID costs about
+6.3 µs in the guest — an L1 Hyper-V intercept that traps to L0 KVM and
+round-trips through QEMU userspace. Clearing it needs in-kernel CPUID
+handling, not a domain setting. The second verdict, `#DB` against
+`ZwRaiseException` at a ratio of 2.5, is not what fires.
+
 ## Benchmark hygiene
 
 Run VMAware in the interactive session (session 1), not over WinRM. In
