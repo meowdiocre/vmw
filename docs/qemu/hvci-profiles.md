@@ -105,6 +105,25 @@ upstream KVM rejects anything outside `BIT(18)|BIT(24)`, so the resulting
 `#GP` leaves the guest hung with `Unhandled WRMSR(0xc0010015)` in dmesg and
 no network.
 
+### MCE bank count
+
+`MCG_CAP` (MSR `0x179`) is not passed through by default. KVM sets
+`vcpu->arch.mcg_cap = KVM_MAX_MCE_BANKS` and then QEMU overwrites it with its
+own default of 10 banks, so the guest reported `0x10a` while the host
+reports `0x107` (7 banks plus `MCG_CTL_P`). The patch reads the host value
+at module init and returns it from `get_msr_mce`.
+
+The internal count is deliberately left alone: the MCE bank arrays and the
+`MCi_CTL` writes are sized from it, and shrinking it makes QEMU abort with
+`kvm_buf_set_msrs: Assertion 'ret == cpu->kvm_msr_buf->nmsrs' failed` because
+its writes for banks 7-9 are then rejected. Only the value the guest reads
+is corrected.
+
+Verified with the `kvm_msr` tracepoint on `ecx == 0x179`: every boot read
+returns `0x107`. Note the trace prints the MSR in hex without a `0x` prefix
+(`msr_read 179 = 0x107`), and reloading `kvm.ko` resets tracefs, so the
+filter has to be armed after the module load.
+
 ## Operational notes
 
 - Repeated hard destroys leave the NTFS volume dirty; the next boot spends

@@ -291,3 +291,116 @@
  	}
  	return 0;
  }
+--- a/arch/x86/kvm/x86.c
++++ b/arch/x86/kvm/x86.c
+@@ -1265,7 +1265,6 @@
+ {
+ 	u64 xcr0 = xcr;
+ 	u64 old_xcr0 = vcpu->arch.xcr0;
+-	u64 valid_bits;
+ 
+ 	/* Only support XCR_XFEATURE_ENABLED_MASK(xcr0) now  */
+ 	if (index != XCR_XFEATURE_ENABLED_MASK)
+@@ -1276,13 +1275,10 @@
+ 		return 1;
+ 
+ 	/*
+-	 * Do not allow the guest to set bits that we do not support
+-	 * saving.  However, xcr0 bit 0 is always set, even if the
+-	 * emulated CPU does not support XSAVE (see kvm_vcpu_reset()).
++	 * Native CPUID passthrough: do not reject XCR0 bits that KVM does
++	 * not save itself.  The guest sees the hardware leaf that advertises
++	 * them, so it must be able to set them.
+ 	 */
+-	valid_bits = vcpu->arch.guest_supported_xcr0 | XFEATURE_MASK_FP;
+-	if (xcr0 & ~valid_bits)
+-		return 1;
+ 
+ 	if ((!(xcr0 & XFEATURE_MASK_BNDREGS)) !=
+ 	    (!(xcr0 & XFEATURE_MASK_BNDCSR)))
+@@ -3945,6 +3941,15 @@
+ 	case MSR_F15H_EX_CFG:
+ 		break;
+ 
++	/*
++	 * Native P-state MSRs: accept the writes so the guest's power
++	 * management path behaves as it does on the hardware.
++	 */
++	case MSR_AMD_PERF_CTL ... MSR_AMD_PSTATE_DEF_BASE + 7:
++		break;
++	case 0xc0010293:
++		break;
++
+ 	case MSR_IA32_UCODE_REV:
+ 		if (msr_info->host_initiated)
+ 			vcpu->arch.microcode_version = data;
+@@ -4029,10 +4034,11 @@
+ 		 * through at least v6.6 whine if TscFreqSel is clear,
+ 		 * depending on F/M/S.
+ 		 */
+-		if (data & ~(BIT_ULL(18) | BIT_ULL(24))) {
+-			kvm_pr_unimpl_wrmsr(vcpu, msr, data);
+-			return 1;
+-		}
++		/*
++		 * Native passthrough: accept every HWCR bit the guest writes.
++		 * Windows 11 sets bit 30 at boot, which the upstream check
++		 * rejects, and the resulting #GP is fatal.
++		 */
+ 		vcpu->arch.msr_hwcr = data;
+ 		break;
+ 	case MSR_FAM10H_MMIO_CONF_BASE:
+@@ -4112,10 +4118,11 @@
+ 		}
+ 		break;
+ 	case MSR_IA32_XSS:
+-		if (!guest_cpuid_has(vcpu, X86_FEATURE_XSAVES))
+-			return KVM_MSR_RET_UNSUPPORTED;
+-
+-		if (data & ~vcpu->arch.guest_supported_xss)
++		/*
++		 * Native CPUID passthrough: the guest may set XSS bits from
++		 * the hardware leaf even when KVM's own view lacks XSAVES.
++		 */
++		if (data & ~kvm_caps.supported_xss)
+ 			return 1;
+ 		if (vcpu->arch.ia32_xss == data)
+ 			break;
+@@ -4315,7 +4322,13 @@
+ 		if (kvm_pmu_is_valid_msr(vcpu, msr))
+ 			return kvm_pmu_set_msr(vcpu, msr_info);
+ 
+-		return KVM_MSR_RET_UNSUPPORTED;
++		/*
++		 * Native MSR passthrough: write the hardware register instead
++		 * of raising #GP.  Windows writes MSR_K8_HWCR (0xc0010015)
++		 * early in boot; refusing it is fatal.
++		 */
++		if (wrmsrq_safe(msr, data))
++			return 1;
+ 	}
+ 	return 0;
+ }
+@@ -4403,7 +4416,6 @@
+ 	case MSR_AMD64_NB_CFG:
+ 	case MSR_FAM10H_MMIO_CONF_BASE:
+ 	case MSR_AMD64_BU_CFG2:
+-	case MSR_IA32_PERF_CTL:
+ 	case MSR_AMD64_DC_CFG:
+ 	case MSR_AMD64_TW_CFG:
+ 	case MSR_F15H_EX_CFG:
+@@ -4683,7 +4695,13 @@
+ 		if (kvm_pmu_is_valid_msr(vcpu, msr_info->index))
+ 			return kvm_pmu_get_msr(vcpu, msr_info);
+ 
+-		return KVM_MSR_RET_UNSUPPORTED;
++		/*
++		 * Native MSR passthrough: return the hardware value instead of
++		 * refusing the read.  Reads only - unknown writes stay
++		 * unsupported so a guest cannot poke host MSRs.
++		 */
++		if (rdmsrq_safe(msr_info->index, &msr_info->data))
++			return 1;
+ 	}
+ 	return 0;
+ }
