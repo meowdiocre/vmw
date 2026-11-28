@@ -1,118 +1,116 @@
-# VBS and HVCI profiles
+# VBS, HVCI and CPUID passthrough profiles
 
-Three guest security profiles are supported. `scripts/hvci_profile.sh`
-switches the registry side; the Hyper-V role is a separate guest step.
+Two guest profiles, selectable without touching the BCD by hand.
 
-| Profile | VBS | HVCI | KeyGuard | Hyper-V role |
+| Profile | VBS | HVCI | Hyper-V role | Guest runs on |
 |---|---|---|---|---|
-| `on` | 1 | 1 | 1 | as installed |
-| `hvci-off` | 1 | 0 | 1 | as installed |
-| `baremetal` | 1 | 1 | 1 | **removed** |
+| `full` | on | on | installed | its own L1 hypervisor |
+| `baremetal` | off | off | removed | KVM directly, CPUID passes through |
 
 ```bash
-sudo scripts/hvci_profile.sh on        # memory integrity on
-sudo scripts/hvci_profile.sh hvci-off  # VBS runs, HVCI does not
+sudo scripts/hvci_profile.sh full       # VBS + HVCI + Hyper-V
+sudo scripts/hvci_profile.sh baremetal  # everything off
 ```
 
 The script stops the domain, edits the `SYSTEM` hive offline, and restarts
-it. It does not touch the BCD and needs no host-side change.
-
-The `baremetal` profile is `on` plus removing the Hyper-V platform from the
-guest. VBS does not need that role: the hypervisor is part of the OS and
-starts from `hypervisorlaunchtype`, so memory integrity keeps working while
-Windows no longer reports Hyper-V as installed.
+it. `baremetal` also needs the hypervisor stopped at the BCD, which is a
+guest command and must be followed by a **graceful** restart:
 
 ```powershell
-Disable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-All -NoRestart
-Disable-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-Tools-All -NoRestart
-# the role leaves its services registered; they must be stopped as well
-foreach ($s in 'vmms','vmcompute','hvhost','hvservice') {
-    Stop-Service $s -Force -ErrorAction SilentlyContinue
-    Set-Service  $s -StartupType Disabled -ErrorAction SilentlyContinue
-}
-# reboot
+bcdedit /set {current} hypervisorlaunchtype Off
+bcdedit /set {current} vsmlaunchtype Off
+shutdown /r /t 3 /f
 ```
 
-## Why the change must be offline
+A hard `virsh destroy` seconds after `bcdedit` loses the write: the BCD lives
+on the vfat ESP and is not flushed. The value silently returns to `Auto` on
+the next boot. The same applies to `sc config`, which is why service start
+values are written into the hive instead.
 
-Writing the same values from inside the guest does not survive a boot:
-
-```powershell
-# appears to work, is reverted at startup
-reg add "HKLM\SYSTEM\CurrentControlSet\Control\DeviceGuard\Scenarios\HypervisorEnforcedCodeIntegrity" /v Enabled /t REG_DWORD /d 0 /f
-```
-
-Measured: `Enabled` read back as `0` immediately, and `1` after the next
-boot, with `WasEnabledOnce` gone. Windows 11 re-applies the HVCI state at
-startup and the `DeviceGuard` values are CI-protected while HVCI runs.
-Editing the hive while the guest is off is the change that holds.
-
-Two `reg.exe` traps in this path: it does not accept PowerShell provider
-paths (`HKLM:\…`), and `New-Item -Path … -Force` on an existing key
-**recreates it empty**, deleting `Enabled`/`Locked`. Write the values
-explicitly with `reg.exe add` instead.
-
-## Measured results
+## Measured
 
 Guest: Win11 26200, 16 vCPU, host 5800H (Zen3), Vanguard 1.19.3-24.
-VMAware is run in the interactive session, never over WinRM.
+VMAware runs in the interactive session, never over WinRM.
 
-| Profile | VBS status | Services running | VMAware | `vgk` load |
-|---|---|---|---|---|
-| `on` | 2 | 2 (HVCI) | 1/83, bare metal | `0xC0000365` (647) |
-| `hvci-off` | 2 | 0 | 1/83, bare metal | `0xC0000365` (647) |
-| `baremetal` | 2 | 2 (HVCI) | 1/83, bare metal | `0xC0000365` (647) |
+| Profile | KVM | VMAware | `vgk` |
+|---|---|---|---|
+| `full` | stock | 1/83, bare metal | `0xC0000365` |
+| `hvci-off` | stock | 1/83, bare metal | `0xC0000365` |
+| `baremetal`, intercept kept | patched, `svm_native_cpuid=N` | 2/83, unknown VM | `0xC0000365` |
+| `baremetal`, native CPUID | patched, `svm_native_cpuid=Y` | **0/83, 0% likeliness** | `0xC0000365` |
 
-**No profile changes the driver's verdict.** HVCI off, and removing the
-Hyper-V platform entirely, both leave the load failing with the same
-`STATUS_FAILED_DRIVER_ENTRY` from a state VMAware scores as bare metal.
+**No profile changes the driver's verdict.** The load fails identically from
+a state VMAware scores as 0/83 bare metal.
 
-The load window is ~5 s of `START_PENDING` before the service settles at
-`647`. A single query inside that window reports `267009`
-(`SCHED_S_TASK_RUNNING`); that is the load in progress, not a success.
+The load window is ~5 s of `START_PENDING`. A query inside that window
+reports task result `267009` (`SCHED_S_TASK_RUNNING`); that is the load in
+progress, not a success.
 
-## CPUID parity with the host
+## Native CPUID passthrough
 
-`vgk_arch_feature_probe`-style checks read these leaves. Guest versus host
-on the same boot:
+`patches/Kernel/kvm-native-cpuid-passthrough.mypatch`. With
+`svm_native_cpuid=1` the guest executes CPUID on the physical CPU, and the
+surface matches the host bit for bit:
 
-| Item | Host | Guest |
+| Leaf | Host | Guest |
 |---|---|---|
-| `0x80000001:ECX` bit 10 IBS | 1 | 0 |
-| `0x80000001:ECX` bits 24/26/28/29 | 1 | 0 |
-| `1:ECX` MONITOR | 1 | 0 |
-| `0x80000007:EDX` | `0x6799` | `0x0100` |
-| `0x8000000A` SVM | `0x1` | 0 |
-| `6:EAX` | `0x4` | 0 |
-| `0x80000022` (LBR virtualization) | 0 | 0 |
+| `1:ECX` | `7ed8320b` | `7ed8320b` |
+| `6` | `00000004 0 00000001 0` | same |
+| `7.0` | `219c97a9 0040069c 00000010` | same except the OS-set `OSPKE` bit |
+| `80000001` | `75c237ff` | `75c237ff` |
+| `80000007:EDX` | `6799` | `6799` |
+| `80000008` | `191ef657` | `191ef657` |
+| `8000000A` | `1 8000 0 101bbcff` | same |
+| `1:ECX[31]` hypervisor | 0 | **0** |
 
-Every delta is a feature the guest's own hypervisor takes ownership of
-(PMU sampling, MONITOR/MWAIT, P-states, SVM). That is what a real
-VBS-enabled machine reports, so these are not host-side passthrough
-defects: `host-passthrough` plus `<pmu state='on'/>` already forwards
-everything the host has, and the host itself does not expose
-`0x80000022`.
+The switch is a writable module parameter applied on every VMRUN, so it
+changes live without a reboot or a module reload:
 
-## The VBS caveat
+```bash
+echo N > /sys/module/kvm_amd/parameters/svm_native_cpuid   # intercept
+echo Y > /sys/module/kvm_amd/parameters/svm_native_cpuid   # passthrough
+```
 
-Setting `EnableVirtualizationBasedSecurity=0` alone does **not** stop VBS.
-Measured with that value and `KeyGuard\Enabled=0` both on disk: the guest
-still reports `VBS_STATUS=2`, `HypervisorPresent=True`, and `LsaIso` still
-runs. `KeyGuard` (LSA isolation) starts the secure kernel on its own, and
-the BCD `vsmlaunchtype` is `Auto`, so VSM launches regardless.
+### What the passthrough costs, and why RDPRU mattered
 
-Stopping VBS therefore needs a BCD change (`vsmlaunchtype off`), which is
-the same class of edit that previously left this guest unbootable when
-combined with `hypervisorlaunchtype off`. Do not attempt it without the
-disk snapshot and the offline hive path ready.
+With the intercept cleared, VMAware's `interrupt shadows` and `single step
+behavior` both fired. Both checks execute a stub with the trap flag set and
+require a `#DB` immediately after `CPUID`, then repeat with `RDPRU`. The
+stub's fallback is the `#UD` from the bytes after it.
 
-## Zen 3
+The cause was `RDPRU`: `svm.c` sets `INTERCEPT_RDPRU` and
+`SVM_EXIT_RDPRU` routes to `kvm_handle_invalid_op`. As long as the guest's
+`0x80000008:EBX` was masked, bit 4 read 0 and the RDPRU half of each check
+was skipped. True passthrough advertises RDPRU, so the checks ran and hit
+the injected `#UD`. Clearing the intercept — at the site that actually sets
+it, after `INTERCEPT_XSETBV`, not before it — takes VMAware to **0/83**.
 
-Two independent reports put the driver's success on newer cores: one user
-reports Zen 3 failing with HVCI on or off and suspects Zen 4+, and another
-reports the full VBS/HVCI enabled-to-disabled switch working on Zen 5 with
-no host-side KVM change. This guest is a 5800H (Zen 3), and every profile
-here fails identically, from a bare-metal VMAware verdict, with the
-refusal originating in `DriverEntry` rather than the loader. The evidence
-points to a core-generation-dependent check rather than a configuration
-the host can supply.
+Two ordering traps when editing this block: `INTERCEPT_RDPRU` is set *after*
+`INTERCEPT_XSETBV`, and `DB_VECTOR` is set after `UD_VECTOR`, so a clear
+placed with the other `clr_` calls is silently overwritten.
+
+`#DB` delivery and the debug-register intercepts were tested separately and
+made no difference; neither did `clr_dr_intercepts`. Keeping the DR
+intercepts is the safer default, because KVM cannot emulate single-step
+without them.
+
+### Native MSR handling
+
+The same patch makes unknown MSR access fall through to the hardware
+(`rdmsrq_safe`/`wrmsrq_safe`), accepts every `MSR_K8_HWCR` bit, relaxes
+`MTRRphysMask` validation and drops the XCR0/XSS capability checks.
+
+`MSR_K8_HWCR` is not optional: Windows 11 writes bit 30 at boot and
+upstream KVM rejects anything outside `BIT(18)|BIT(24)`, so the resulting
+`#GP` leaves the guest hung with `Unhandled WRMSR(0xc0010015)` in dmesg and
+no network.
+
+## Operational notes
+
+- Repeated hard destroys leave the NTFS volume dirty; the next boot spends
+  minutes in repair and never reaches WinRM. Use `shutdown /s` before a
+  module swap.
+- `virsh shutdown` **suspends** this guest; `shutdown /s` from inside or
+  `virsh destroy` are the working paths.
+- Stock KVM is restored by `modprobe kvm_amd` after `rmmod`; the installed
+  `.zst` is untouched, so a host reboot also restores it.

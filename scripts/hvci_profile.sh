@@ -1,15 +1,21 @@
 #!/usr/bin/env bash
-# Switch the guest between VBS/HVCI security profiles.
+# Switch the guest between security profiles.
+#
+#   full        VBS + HVCI + Hyper-V role      Windows runs on an L1 hypervisor
+#   hvci-off    VBS on, HVCI off               still an L1 hypervisor
+#   baremetal   everything off                 no L1 hypervisor, CPUID passes
+#                                              straight through to KVM
+#   vbs-off     VBS/HVCI off, role untouched
+#
+# `baremetal` also needs the hypervisor stopped at the BCD, which is a guest
+# command: bcdedit /set {current} hypervisorlaunchtype Off
+#                              /set {current} vsmlaunchtype Off
 #
 # The in-guest registry write does not survive a boot: Windows 11 re-applies
 # HVCI at startup and the DeviceGuard values are CI-protected while HVCI runs.
 # Editing the SYSTEM hive offline is the only change that holds.
 #
-#   hvci_profile.sh on        VBS on,  HVCI on    (memory integrity)
-#   hvci_profile.sh hvci-off  VBS on,  HVCI off
-#   hvci_profile.sh vbs-off   VBS off, HVCI off
-#
-# usage: sudo hvci_profile.sh {on|hvci-off|vbs-off} [domain]
+# usage: sudo hvci_profile.sh full|hvci-off|baremetal|vbs-off [domain]
 # Requires: qemu-nbd, cryptsetup (bitlk), ntfs3, python3-hivex.
 # The BitLocker volume uses a clear-key VMK, so no passphrase is needed.
 set -euo pipefail
@@ -22,10 +28,10 @@ MAP=b3
 MNT=/mnt/n3
 
 case "$PROFILE" in
-  on)        VBS=1; HVCI=1; KG=1; NOHV=0 ;;
+  full)      VBS=1; HVCI=1; KG=1; NOHV=0 ;;
   hvci-off)  VBS=1; HVCI=0; KG=1; NOHV=0 ;;
+  baremetal) VBS=0; HVCI=0; KG=0; NOHV=1 ;;
   vbs-off)   VBS=0; HVCI=0; KG=0; NOHV=0 ;;
-  baremetal) VBS=1; HVCI=1; KG=1; NOHV=1 ;;
   *) echo "unknown profile: $PROFILE" >&2; exit 2 ;;
 esac
 
