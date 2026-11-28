@@ -28,6 +28,14 @@ read fault, not KVM's write fault inside the instruction. Details in
 The [FIRMWARE](detection/firmware.md) check is why `patches/QEMU/` holds seven
 AML patches.
 
+## Two detectors
+
+The table above is VMAware only. [swtpm-detector][swtpmd] is a second one, and
+it rejects this guest at the EK certificate chain. No profile changes that.
+`scripts/tpm_verify.sh` runs it. See [EK certificates](tpm/ek-certificates.md).
+
+[swtpmd]: https://github.com/NotRequiem/swtpm-detector
+
 ## Still open
 
 1. Does Vanguard look at the TPM and ACPI probes at all? The

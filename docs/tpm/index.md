@@ -15,6 +15,6 @@ only. The assessment does not report a separate PCR result.
 ## Topics
 
 - [Vendor identity](vendor-identity.md): `libtpms` defaults, build, and Windows checks.
-- [EK certificates](ek-certificates.md): certificate creation, chain evidence, and BitLocker recovery risk.
+- [EK certificates](ek-certificates.md): certificate creation, chain evidence, the swtpm-detector result, and BitLocker recovery risk.
 - [ACPI TPM2 table](acpi-table.md): guest table fields and comparison with the host.
 - [CRB MMIO](crb-mmio.md): why an all-ones register value does not distinguish this guest from the host.
