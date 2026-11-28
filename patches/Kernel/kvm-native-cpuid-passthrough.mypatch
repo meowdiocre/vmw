@@ -1,6 +1,8 @@
+diff --git a/arch/x86/kvm/cpuid.c b/arch/x86/kvm/cpuid.c
+index 8137927e7..ec1f08274 100644
 --- a/arch/x86/kvm/cpuid.c
 +++ b/arch/x86/kvm/cpuid.c
-@@ -1479,6 +1479,12 @@
+@@ -1479,6 +1479,12 @@ static inline int __do_cpuid_func(struct kvm_cpuid_array *array, u32 function)
  		cpuid_entry_override(entry, CPUID_7_0_EBX);
  		cpuid_entry_override(entry, CPUID_7_ECX);
  		cpuid_entry_override(entry, CPUID_7_EDX);
@@ -13,9 +15,11 @@
  
  		/* KVM only supports up to 0x7.2, capped above via min(). */
  		if (max_idx >= 1) {
+diff --git a/arch/x86/kvm/mtrr.c b/arch/x86/kvm/mtrr.c
+index 6f74e2b27..250c87936 100644
 --- a/arch/x86/kvm/mtrr.c
 +++ b/arch/x86/kvm/mtrr.c
-@@ -79,15 +79,18 @@
+@@ -79,15 +79,18 @@ static bool kvm_mtrr_valid(struct kvm_vcpu *vcpu, u32 msr, u64 data)
  			   msr <= MTRRphysMask_MSR(KVM_NR_VAR_MTRR - 1))))
  		return false;
  
@@ -38,12 +42,15 @@
  	}
  
  	return (data & mask) == 0;
+diff --git a/arch/x86/kvm/svm/svm.c b/arch/x86/kvm/svm/svm.c
+index cb0a89da9..cf3918d95 100644
 --- a/arch/x86/kvm/svm/svm.c
 +++ b/arch/x86/kvm/svm/svm.c
-@@ -130,6 +130,17 @@
+@@ -129,6 +129,17 @@ module_param(pause_filter_count_shrink, ushort, 0444);
+ static unsigned short pause_filter_count_max = KVM_SVM_DEFAULT_PLE_WINDOW_MAX;
  module_param(pause_filter_count_max, ushort, 0444);
  
- /*
++/*
 + * Clear the CPUID intercept so the guest executes CPUID on the physical
 + * CPU.  This gives a true passthrough of the host CPUID surface, but KVM's
 + * internal feature model then no longer matches what the guest sees, which
@@ -54,11 +61,10 @@
 +module_param(svm_native_cpuid, bool, 0644);
 +MODULE_PARM_DESC(svm_native_cpuid, "Clear the CPUID intercept for native CPUID passthrough");
 +
-+/*
+ /*
   * Use nested page tables by default.  Note, NPT may get forced off by
   * svm_hardware_setup() if it's unsupported by hardware or the host kernel.
-  */
-@@ -815,10 +826,24 @@
+@@ -815,10 +826,24 @@ static void svm_recalc_msr_intercepts(struct kvm_vcpu *vcpu)
  	svm_set_intercept_for_msr(vcpu, MSR_IA32_SYSENTER_ESP, MSR_TYPE_RW,
  				  guest_cpuid_is_intel_compatible(vcpu));
  
@@ -87,7 +93,7 @@
  
  	if (kvm_cpu_cap_has(X86_FEATURE_SHSTK)) {
  		bool shstk_enabled = guest_cpu_cap_has(vcpu, X86_FEATURE_SHSTK);
-@@ -1069,14 +1094,23 @@
+@@ -1069,13 +1094,22 @@ static void init_vmcb(struct kvm_vcpu *vcpu, bool init_event)
  	svm_set_intercept(svm, INTERCEPT_CR4_WRITE);
  	svm_set_intercept(svm, INTERCEPT_CR8_WRITE);
  
@@ -103,17 +109,16 @@
  	set_exception_intercept(svm, MC_VECTOR);
  	set_exception_intercept(svm, AC_VECTOR);
 -	set_exception_intercept(svm, DB_VECTOR);
- 	/*
++	/*
 +	 * With CPUID executed natively the trap-flag #DB must also be
 +	 * delivered by hardware, exactly as on bare metal; intercepting it
 +	 * lets KVM place the trap at the wrong RIP.
 +	 */
 +	clr_exception_intercept(svm, DB_VECTOR);
-+	/*
+ 	/*
  	 * Guest access to VMware backdoor ports could legitimately
  	 * trigger #GP because of TSS I/O permission bitmap.
- 	 * We intercept those #GP and allow access to them anyway
-@@ -1092,25 +1126,33 @@
+@@ -1092,25 +1126,33 @@ static void init_vmcb(struct kvm_vcpu *vcpu, bool init_event)
  		svm_set_intercept(svm, INTERCEPT_SMI);
  
  	svm_set_intercept(svm, INTERCEPT_SELECTIVE_CR0);
@@ -159,7 +164,90 @@
  	svm_set_intercept(svm, INTERCEPT_RSM);
  
  	if (!kvm_mwait_in_guest(vcpu->kvm)) {
-@@ -4392,6 +4434,18 @@
+@@ -2800,11 +2842,25 @@ static int svm_get_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 		msr_info->data = lbrv ? svm->vmcb->save.last_excp_to : 0;
+ 		break;
+ 	case MSR_VM_HSAVE_PA:
++		/*
++		 * Native passthrough: report the hardware's own SVM state.
++		 * A guest that reads these while CPUID advertises SVM must see
++		 * the same values bare metal would show.
++		 */
++		if (!msr_info->host_initiated &&
++		    !rdmsrq_safe(msr_info->index, &msr_info->data))
++			break;
+ 		msr_info->data = svm->nested.hsave_msr;
+ 		break;
+ 	case MSR_VM_CR:
++		if (!msr_info->host_initiated &&
++		    !rdmsrq_safe(msr_info->index, &msr_info->data))
++			break;
+ 		msr_info->data = svm->nested.vm_cr_msr;
+ 		break;
++	case MSR_VM_IGNNE:
++		msr_info->data = svm->msr_vm_ignne;
++		break;
+ 	case MSR_IA32_SPEC_CTRL:
+ 		if (!msr_info->host_initiated &&
+ 		    !guest_has_spec_ctrl_msr(vcpu))
+@@ -2826,6 +2882,10 @@ static int svm_get_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 
+ 		int family, model;
+ 
++		if (!msr_info->host_initiated &&
++		    !rdmsrq_safe(msr_info->index, &msr_info->data))
++			break;
++
+ 		family = guest_cpuid_family(vcpu);
+ 		model  = guest_cpuid_model(vcpu);
+ 
+@@ -2840,6 +2900,9 @@ static int svm_get_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 		}
+ 		break;
+ 	case MSR_AMD64_DE_CFG:
++		if (!msr_info->host_initiated &&
++		    !rdmsrq_safe(msr_info->index, &msr_info->data))
++			break;
+ 		msr_info->data = svm->msr_decfg;
+ 		break;
+ 	default:
+@@ -3119,15 +3182,32 @@ static int svm_set_msr(struct kvm_vcpu *vcpu, struct msr_data *msr)
+ 	case MSR_VM_CR:
+ 		return svm_set_vm_cr(vcpu, data);
+ 	case MSR_VM_IGNNE:
+-		kvm_pr_unimpl_wrmsr(vcpu, ecx, data);
++		/*
++		 * IGNNE virtualization isn't implemented, but the MSR is
++		 * architecturally writable and L1 hypervisors (e.g. a nested
++		 * Hyper-V) program it during bring-up.  Accept bit 0 and keep
++		 * the value so that a read-back observes what was written.
++		 */
++		if (!msr->host_initiated && (data & ~1ULL))
++			return 1;
++
++		svm->msr_vm_ignne = data;
+ 		break;
+ 	case MSR_AMD64_DE_CFG: {
+-		u64 supported_de_cfg;
++		u64 supported_de_cfg, hw;
+ 
+ 		if (svm_get_feature_msr(ecx, &supported_de_cfg))
+ 			return 1;
+ 
+-		if (data & ~supported_de_cfg)
++		/*
++		 * Native passthrough: the guest reads the hardware's DE_CFG and
++		 * writes that exact value straight back.  The register is
++		 * shadowed and never applied to the host, so accept what the
++		 * guest was shown instead of faulting on bits outside KVM's own
++		 * mask.
++		 */
++		if ((data & ~supported_de_cfg) &&
++		    (rdmsrq_safe(MSR_AMD64_DE_CFG, &hw) || data != hw))
+ 			return 1;
+ 
+ 		svm->msr_decfg = data;
+@@ -4380,6 +4460,18 @@ static __no_kcsan fastpath_t svm_vcpu_run(struct kvm_vcpu *vcpu, u64 run_flags)
  	struct vcpu_svm *svm = to_svm(vcpu);
  	bool spec_ctrl_intercepted = msr_write_intercepted(vcpu, MSR_IA32_SPEC_CTRL);
  
@@ -178,9 +266,25 @@
  	trace_kvm_entry(vcpu, force_immediate_exit);
  
  	svm->vmcb->save.rax = vcpu->arch.regs[VCPU_REGS_RAX];
+diff --git a/arch/x86/kvm/svm/svm.h b/arch/x86/kvm/svm/svm.h
+index 521787ad1..e0b917418 100644
+--- a/arch/x86/kvm/svm/svm.h
++++ b/arch/x86/kvm/svm/svm.h
+@@ -263,6 +263,9 @@ struct vcpu_svm {
+ 
+ 	u64 msr_decfg;
+ 
++	/* Guest-programmed MSR_VM_IGNNE (0xc0010115); only bit 0 is writable. */
++	u64 msr_vm_ignne;
++
+ 	u64 next_rip;
+ 
+ 	u64 spec_ctrl;
+diff --git a/arch/x86/kvm/x86.c b/arch/x86/kvm/x86.c
+index ccc7b2e34..b1bd00b5b 100644
 --- a/arch/x86/kvm/x86.c
 +++ b/arch/x86/kvm/x86.c
-@@ -1265,7 +1265,6 @@
+@@ -1265,7 +1265,6 @@ int __kvm_set_xcr(struct kvm_vcpu *vcpu, u32 index, u64 xcr)
  {
  	u64 xcr0 = xcr;
  	u64 old_xcr0 = vcpu->arch.xcr0;
@@ -188,7 +292,7 @@
  
  	/* Only support XCR_XFEATURE_ENABLED_MASK(xcr0) now  */
  	if (index != XCR_XFEATURE_ENABLED_MASK)
-@@ -1276,13 +1275,10 @@
+@@ -1276,13 +1275,10 @@ int __kvm_set_xcr(struct kvm_vcpu *vcpu, u32 index, u64 xcr)
  		return 1;
  
  	/*
@@ -205,120 +309,40 @@
  
  	if ((!(xcr0 & XFEATURE_MASK_BNDREGS)) !=
  	    (!(xcr0 & XFEATURE_MASK_BNDCSR)))
-@@ -3942,6 +3938,15 @@
- 	case MSR_F15H_EX_CFG:
- 		break;
+@@ -3554,6 +3550,9 @@ static bool can_set_mci_status(struct kvm_vcpu *vcpu)
+ 	return false;
+ }
  
-+	/*
-+	 * Native P-state MSRs: accept the writes so the guest's power
-+	 * management path behaves as it does on the hardware.
-+	 */
-+	case MSR_AMD_PERF_CTL ... MSR_AMD_PSTATE_DEF_BASE + 7:
-+		break;
-+	case 0xc0010293:
-+		break;
++/* Host MCG_CAP, reported to the guest instead of KVM's or QEMU's value. */
++static u64 kvm_host_mcg_cap;
 +
- 	case MSR_IA32_UCODE_REV:
- 		if (msr_info->host_initiated)
- 			vcpu->arch.microcode_version = data;
-@@ -4026,10 +4031,11 @@
- 		 * through at least v6.6 whine if TscFreqSel is clear,
- 		 * depending on F/M/S.
- 		 */
--		if (data & ~(BIT_ULL(18) | BIT_ULL(24))) {
--			kvm_pr_unimpl_wrmsr(vcpu, msr, data);
--			return 1;
--		}
-+		/*
-+		 * Native passthrough: accept every HWCR bit the guest writes.
-+		 * Windows 11 sets bit 30 at boot, which the upstream check
-+		 * rejects, and the resulting #GP is fatal.
-+		 */
- 		vcpu->arch.msr_hwcr = data;
- 		break;
- 	case MSR_FAM10H_MMIO_CONF_BASE:
-@@ -4109,10 +4115,11 @@
- 		}
- 		break;
- 	case MSR_IA32_XSS:
--		if (!guest_cpuid_has(vcpu, X86_FEATURE_XSAVES))
--			return KVM_MSR_RET_UNSUPPORTED;
--
--		if (data & ~vcpu->arch.guest_supported_xss)
-+		/*
-+		 * Native CPUID passthrough: the guest may set XSS bits from
-+		 * the hardware leaf even when KVM's own view lacks XSAVES.
-+		 */
-+		if (data & ~kvm_caps.supported_xss)
- 			return 1;
- 		if (vcpu->arch.ia32_xss == data)
- 			break;
-@@ -4312,7 +4319,13 @@
- 		if (kvm_pmu_is_valid_msr(vcpu, msr))
- 			return kvm_pmu_set_msr(vcpu, msr_info);
- 
--		return KVM_MSR_RET_UNSUPPORTED;
-+		/*
-+		 * Native MSR passthrough: write the hardware register instead
-+		 * of raising #GP.  Windows writes MSR_K8_HWCR (0xc0010015)
-+		 * early in boot; refusing it is fatal.
-+		 */
-+		if (wrmsrq_safe(msr, data))
-+			return 1;
- 	}
- 	return 0;
- }
-@@ -4394,7 +4407,6 @@
- 	case MSR_AMD64_NB_CFG:
- 	case MSR_FAM10H_MMIO_CONF_BASE:
- 	case MSR_AMD64_BU_CFG2:
--	case MSR_IA32_PERF_CTL:
- 	case MSR_AMD64_DC_CFG:
- 	case MSR_AMD64_TW_CFG:
- 	case MSR_F15H_EX_CFG:
-@@ -4674,7 +4686,13 @@
- 		if (kvm_pmu_is_valid_msr(vcpu, msr_info->index))
- 			return kvm_pmu_get_msr(vcpu, msr_info);
- 
--		return KVM_MSR_RET_UNSUPPORTED;
-+		/*
-+		 * Native MSR passthrough: return the hardware value instead of
-+		 * refusing the read.  Reads only - unknown writes stay
-+		 * unsupported so a guest cannot poke host MSRs.
-+		 */
-+		if (rdmsrq_safe(msr_info->index, &msr_info->data))
-+			return 1;
- 	}
- 	return 0;
- }
---- a/arch/x86/kvm/x86.c
-+++ b/arch/x86/kvm/x86.c
-@@ -1265,7 +1265,6 @@
+ static int set_msr_mce(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  {
- 	u64 xcr0 = xcr;
- 	u64 old_xcr0 = vcpu->arch.xcr0;
--	u64 valid_bits;
+ 	u64 mcg_cap = vcpu->arch.mcg_cap;
+@@ -3906,6 +3905,22 @@ int kvm_set_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 	u32 msr = msr_info->index;
+ 	u64 data = msr_info->data;
  
- 	/* Only support XCR_XFEATURE_ENABLED_MASK(xcr0) now  */
- 	if (index != XCR_XFEATURE_ENABLED_MASK)
-@@ -1276,13 +1275,10 @@
- 		return 1;
- 
++#ifdef CONFIG_KVM_HYPERV
++	/*
++	 * Hide KVM's paravirt MSR range from Hyper-V guests. Real Hyper-V raises
++	 * #GP for 0x4b564d00-0x4b564d07, while KVM handles them whenever the
++	 * guest's CPUID.0x40000001 (the "Hv#1" signature, 0x31237648) carries
++	 * the matching feature bits - which it does for CLOCKSOURCE2 (bit 3),
++	 * PV_EOI (bit 6), POLL_CONTROL (bit 12) and ASYNC_PF_INT (bit 14). A
++	 * ring-0 probe reading one of them therefore identifies KVM. Host-
++	 * initiated accesses stay allowed so QEMU can still program the MSRs it
++	 * believes the guest uses.
++	 */
++	if (!msr_info->host_initiated && vcpu->arch.hyperv_enabled &&
++	    msr >= MSR_KVM_WALL_CLOCK_NEW && msr <= MSR_KVM_ASYNC_PF_ACK)
++		return KVM_MSR_RET_UNSUPPORTED;
++#endif
++
  	/*
--	 * Do not allow the guest to set bits that we do not support
--	 * saving.  However, xcr0 bit 0 is always set, even if the
--	 * emulated CPU does not support XSAVE (see kvm_vcpu_reset()).
-+	 * Native CPUID passthrough: do not reject XCR0 bits that KVM does
-+	 * not save itself.  The guest sees the hardware leaf that advertises
-+	 * them, so it must be able to set them.
- 	 */
--	valid_bits = vcpu->arch.guest_supported_xcr0 | XFEATURE_MASK_FP;
--	if (xcr0 & ~valid_bits)
--		return 1;
- 
- 	if ((!(xcr0 & XFEATURE_MASK_BNDREGS)) !=
- 	    (!(xcr0 & XFEATURE_MASK_BNDCSR)))
-@@ -3945,6 +3941,15 @@
+ 	 * Do not allow host-initiated writes to trigger the Xen hypercall
+ 	 * page setup; it could incur locking paths which are not expected
+@@ -3926,6 +3941,15 @@ int kvm_set_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  	case MSR_F15H_EX_CFG:
  		break;
  
@@ -334,7 +358,7 @@
  	case MSR_IA32_UCODE_REV:
  		if (msr_info->host_initiated)
  			vcpu->arch.microcode_version = data;
-@@ -4029,10 +4034,11 @@
+@@ -4010,10 +4034,11 @@ int kvm_set_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		 * through at least v6.6 whine if TscFreqSel is clear,
  		 * depending on F/M/S.
  		 */
@@ -350,7 +374,7 @@
  		vcpu->arch.msr_hwcr = data;
  		break;
  	case MSR_FAM10H_MMIO_CONF_BASE:
-@@ -4112,10 +4118,11 @@
+@@ -4093,10 +4118,11 @@ int kvm_set_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		}
  		break;
  	case MSR_IA32_XSS:
@@ -366,7 +390,7 @@
  			return 1;
  		if (vcpu->arch.ia32_xss == data)
  			break;
-@@ -4315,7 +4322,13 @@
+@@ -4296,7 +4322,13 @@ int kvm_set_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		if (kvm_pmu_is_valid_msr(vcpu, msr))
  			return kvm_pmu_set_msr(vcpu, msr_info);
  
@@ -381,7 +405,57 @@
  	}
  	return 0;
  }
-@@ -4403,7 +4416,6 @@
+@@ -4315,7 +4347,13 @@ static int get_msr_mce(struct kvm_vcpu *vcpu, u32 msr, u64 *pdata, bool host)
+ 		data = 0;
+ 		break;
+ 	case MSR_IA32_MCG_CAP:
+-		data = vcpu->arch.mcg_cap;
++		/*
++		 * Report the host's bank count and flags.  The internal count
++		 * stays as QEMU programmed it, because the bank arrays and the
++		 * MCi_* writes are sized from it and shrinking it makes
++		 * KVM_SET_MSRS fail; only what the guest reads is corrected.
++		 */
++		data = kvm_host_mcg_cap ? kvm_host_mcg_cap : vcpu->arch.mcg_cap;
+ 		break;
+ 	case MSR_IA32_MCG_CTL:
+ 		if (!(mcg_cap & MCG_CTL_P) && !host)
+@@ -4352,8 +4390,34 @@ static int get_msr_mce(struct kvm_vcpu *vcpu, u32 msr, u64 *pdata, bool host)
+ 	return 0;
+ }
+ 
++/*
++ * Native passthrough means the hardware answers, not a plausible-looking
++ * constant: an MSR the CPU implements must read back the CPU's value, and one
++ * it does not implement must take the same #GP it takes on bare metal.  A
++ * constant here is visible to any ring-0 driver and is exactly the kind of
++ * thing that cannot be seen from ring 3.
++ */
++static int kvm_get_msr_hw(struct msr_data *msr_info)
++{
++	u64 hw;
++
++	if (rdmsrq_safe(msr_info->index, &hw))
++		return KVM_MSR_RET_UNSUPPORTED;
++	msr_info->data = hw;
++	return 0;
++}
++
+ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ {
++#ifdef CONFIG_KVM_HYPERV
++	/* See kvm_set_msr_common(): the KVM paravirt MSR range must not exist
++	 * for a Hyper-V guest. */
++	if (!msr_info->host_initiated && vcpu->arch.hyperv_enabled &&
++	    msr_info->index >= MSR_KVM_WALL_CLOCK_NEW &&
++	    msr_info->index <= MSR_KVM_ASYNC_PF_ACK)
++		return KVM_MSR_RET_UNSUPPORTED;
++#endif
++
+ 	switch (msr_info->index) {
+ 	case MSR_IA32_PLATFORM_ID:
+ 	case MSR_IA32_EBL_CR_POWERON:
+@@ -4369,7 +4433,6 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  	case MSR_AMD64_NB_CFG:
  	case MSR_FAM10H_MMIO_CONF_BASE:
  	case MSR_AMD64_BU_CFG2:
@@ -389,7 +463,52 @@
  	case MSR_AMD64_DC_CFG:
  	case MSR_AMD64_TW_CFG:
  	case MSR_F15H_EX_CFG:
-@@ -4683,7 +4695,13 @@
+@@ -4384,6 +4447,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 	case MSR_PP1_ENERGY_STATUS:	/* Power plane 1 (graphics uncore) */
+ 	case MSR_PKG_ENERGY_STATUS:	/* Total package */
+ 	case MSR_DRAM_ENERGY_STATUS:	/* DRAM controller */
++		if (!msr_info->host_initiated)
++			return kvm_get_msr_hw(msr_info);
+ 		msr_info->data = 0;
+ 		break;
+ 	case MSR_K7_EVNTSEL0 ... MSR_K7_EVNTSEL3:
+@@ -4455,6 +4520,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 		 * multiplying by zero otherwise.
+ 		 */
+ 	case MSR_EBC_FREQUENCY_ID:
++		if (!msr_info->host_initiated)
++			return kvm_get_msr_hw(msr_info);
+ 		msr_info->data = 1 << 24;
+ 		break;
+ 	case MSR_IA32_APICBASE:
+@@ -4480,6 +4547,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 		msr_info->data = vcpu->arch.smi_count;
+ 		break;
+ 	case MSR_IA32_PERF_STATUS:
++		if (!msr_info->host_initiated)
++			return kvm_get_msr_hw(msr_info);
+ 		/* TSC increment by tick */
+ 		msr_info->data = 1000ULL;
+ 		/* CPU multiplier */
+@@ -4573,6 +4642,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 		 * type 6, model 8 and higher from exploding due to
+ 		 * the rdmsr failing.
+ 		 */
++		if (!msr_info->host_initiated)
++			return kvm_get_msr_hw(msr_info);
+ 		msr_info->data = 0x20000000;
+ 		break;
+ #ifdef CONFIG_KVM_HYPERV
+@@ -4601,6 +4672,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 		 * L2 cache control register 3: 64GB range, 256KB size,
+ 		 * enabled, latency 0x1, configured
+ 		 */
++		if (!msr_info->host_initiated)
++			return kvm_get_msr_hw(msr_info);
+ 		msr_info->data = 0xbe702111;
+ 		break;
+ 	case MSR_AMD64_OSVW_ID_LENGTH:
+@@ -4649,7 +4722,13 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		if (kvm_pmu_is_valid_msr(vcpu, msr_info->index))
  			return kvm_pmu_get_msr(vcpu, msr_info);
  
@@ -404,3 +523,49 @@
  	}
  	return 0;
  }
+@@ -10069,7 +10148,7 @@ static void kvm_x86_check_cpu_compat(void *ret)
+ 
+ int kvm_x86_vendor_init(struct kvm_x86_init_ops *ops)
+ {
+-	u64 host_pat;
++	u64 host_pat, host_mcg_cap;
+ 	int r, cpu;
+ 
+ 	guard(mutex)(&vendor_module_lock);
+@@ -10107,6 +10186,15 @@ int kvm_x86_vendor_init(struct kvm_x86_init_ops *ops)
+ 		return -EIO;
+ 	}
+ 
++	/*
++	 * Report the host's MCG_CAP to the guest.  KVM otherwise synthesises
++	 * a bare bank count (KVM_MAX_MCE_BANKS, i.e. 32) with no control
++	 * bits, while the host reports a different bank count with
++	 * MCG_CTL_P set - a combination no real machine has.
++	 */
++	if (!rdmsrq_safe(MSR_IA32_MCG_CAP, &host_mcg_cap) && host_mcg_cap)
++		kvm_host_mcg_cap = host_mcg_cap;
++
+ 	if (boot_cpu_has(X86_FEATURE_SHSTK) || boot_cpu_has(X86_FEATURE_IBT)) {
+ 		rdmsrq(MSR_IA32_S_CET, kvm_host.s_cet);
+ 		/*
+@@ -10510,6 +10598,11 @@ EXPORT_SYMBOL_FOR_KVM_INTERNAL(____kvm_emulate_hypercall);
+ 
+ int kvm_emulate_hypercall(struct kvm_vcpu *vcpu)
+ {
++	if (kvm_x86_call(get_cpl)(vcpu) != 0) {
++		kvm_queue_exception(vcpu, UD_VECTOR);
++		return 1;
++	}
++
+ 	if (kvm_xen_hypercall_enabled(vcpu->kvm))
+ 		return kvm_xen_hypercall(vcpu);
+ 
+@@ -10531,7 +10624,7 @@ static int emulator_fix_hypercall(struct x86_emulate_ctxt *ctxt)
+ 	 * If the quirk is disabled, synthesize a #UD and let the guest pick up
+ 	 * the pieces.
+ 	 */
+-	if (!kvm_check_has_quirk(vcpu->kvm, KVM_X86_QUIRK_FIX_HYPERCALL_INSN)) {
++	if (true) {
+ 		ctxt->exception.error_code_valid = false;
+ 		ctxt->exception.vector = UD_VECTOR;
+ 		ctxt->have_exception = true;
