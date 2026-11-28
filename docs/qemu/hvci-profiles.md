@@ -1,20 +1,22 @@
 # VBS, HVCI and CPUID passthrough profiles
 
+Two profiles. Pick one before you start the guest.
+
 | Profile | VBS | HVCI | Hyper-V role | Guest runs on |
 |---|---|---|---|---|
 | `full` | on | on | installed | its own L1 hypervisor |
 | `baremetal` | off | off | removed | KVM directly, CPUID passes through |
 
 ```bash
-sudo scripts/hvci_profile.sh full       # VBS + HVCI + Hyper-V
-sudo scripts/hvci_profile.sh baremetal  # everything off
+sudo scripts/hvci_profile.sh full
+sudo scripts/hvci_profile.sh baremetal
 ```
 
-The script stops the domain, edits the `SYSTEM` hive offline and restarts it.
-The hypervisor is gated by the hive (`EnableVirtualizationBasedSecurity`) **and**
-BCD element `25000020`; the script writes both, because neither alone stops it.
+The script stops the domain, edits the `SYSTEM` hive offline, and starts it
+again. It writes the hive value and BCD element `25000020` together, because
+neither one stops the hypervisor alone.
 
-`baremetal` also clears the guest's own BCD values:
+`baremetal` also clears two values from inside the guest:
 
 ```powershell
 bcdedit /set {current} hypervisorlaunchtype Off
@@ -22,79 +24,77 @@ bcdedit /set {current} vsmlaunchtype Off
 shutdown /r /t 3 /f
 ```
 
-A `virsh destroy` right after `bcdedit` loses the write: the BCD lives on the
-vfat ESP and is not flushed.
+Restart Windows from inside. A `virsh destroy` seconds later loses the write,
+because the BCD lives on the vfat ESP and isn't flushed yet.
 
-## Measured
+## What VMAware reports
 
-Guest: Win11 26200, 16 vCPU, host 5800H (Zen3), Vanguard 1.19.3-24. VMAware
-runs in the interactive session, never over WinRM.
+Guest is Win11 26200 on 16 vCPUs, host is a 5800H. Run VMAware in the
+interactive session, never over WinRM.
 
 | Profile | KVM | VMAware |
 |---|---|---|
 | `full` | stock | 1/83 |
 | `baremetal`, `svm_native_cpuid=N` | patched | 2/83 |
-| `baremetal`, `svm_native_cpuid=Y` | patched | **0/83, 0%** |
-| `full` | patched | **0/83, 0%** |
+| `baremetal`, `svm_native_cpuid=Y` | patched | 0/83, 0% |
+| `full` | patched | 0/83, 0% |
 
-With `full` the guest reports `VBSStatus=2`, `ServicesRunning=2` and
-`HypervisorPresent=True`, so 0/83 does not depend on turning either feature off.
+The `full` guest reports `VBSStatus=2`, `ServicesRunning=2` and
+`HypervisorPresent=True` while scoring 0/83. Neither feature is off.
 
-No profile changes the driver's verdict: `vgk` returns `0xC0000365` in every
-configuration. Its load window is ~5 s of `START_PENDING`; a task query inside
-that window returns `267009` (`SCHED_S_TASK_RUNNING`), not success.
+None of this changes Vanguard's mind. `vgk` returns `0xC0000365` in every
+configuration above. Its load window is about 5 s of `START_PENDING`, and a
+task query inside that window returns `267009`, not success.
 
 ## Kernel patches
 
-Each exposes writable module parameters applied on the next VMRUN, so a mode
-change needs no reboot and no module reload.
+Two patches cover the CPUID and `#DB` paths. Both expose writable module
+parameters. Write a parameter and the next VMRUN picks it up. No reboot, no
+module reload.
 
 ### `kvm-native-cpuid-passthrough.mypatch`
 
-`svm_native_cpuid=Y` clears the CPUID intercept: the guest executes CPUID on the
-physical CPU and the surface matches the host bit for bit, including
-`1:ECX[31]` (hypervisor bit) reading 0.
+`svm_native_cpuid=Y` clears the CPUID intercept. The guest runs CPUID on the
+physical CPU, so the surface matches the host bit for bit. Leaf `1:ECX[31]`
+reads 0.
 
-The patch also passes unknown MSR access through to hardware, accepts every
-`MSR_K8_HWCR` bit, relaxes `MTRRphysMask` validation, drops the XCR0/XSS
-capability checks, clears `INTERCEPT_RDPRU` and reports the host `MCG_CAP`.
+The same patch lets unknown MSR access fall through to hardware, accepts every
+`MSR_K8_HWCR` bit, relaxes `MTRRphysMask` validation, drops the XCR0 and XSS
+checks, clears `INTERCEPT_RDPRU`, and reports the host `MCG_CAP`.
 
-- `MSR_K8_HWCR` is required: Windows writes bit 30 at boot and upstream KVM
-  rejects anything outside `BIT(18)|BIT(24)`, which hangs the guest with
-  `Unhandled WRMSR(0xc0010015)` and no network.
-- `MCG_CAP` is corrected for the guest read only. The internal bank count stays
-  at `KVM_MAX_MCE_BANKS`; shrinking it makes QEMU abort on its `MCi_CTL` writes.
+Three of those are load-bearing:
+
+- Windows writes bit 30 of `MSR_K8_HWCR` at boot. Upstream KVM rejects
+  anything outside `BIT(18)|BIT(24)`, and the guest hangs with
+  `Unhandled WRMSR(0xc0010015)`.
+- `MCG_CAP` is corrected for the guest read only. Shrink the internal bank
+  count and QEMU aborts on its `MCi_CTL` writes.
 - `INTERCEPT_RDPRU` is set after `INTERCEPT_XSETBV`, and `DB_VECTOR` after
-  `UD_VECTOR`. A clear placed earlier in the block is silently overwritten.
+  `UD_VECTOR`. A clear placed earlier in the block gets overwritten without a
+  word.
 
 ### `kvm-native-leaf0-and-db.mypatch`
 
-A guest running its own hypervisor pays an L0 -> L1 -> L0 round trip for every
-CPUID and every `#DB`. Both are measured separately, so each needs its own fix:
+A guest with its own hypervisor pays an L0 to L1 round trip for every CPUID
+and every `#DB`. VMAware measures both, so each needs its own fix.
 
-| Parameter | Effect |
+| Parameter | What it does |
 |---|---|
-| `svm_cpuid_leaf0_native` | leaf 0 (max leaf + vendor string, invariant) is answered in L0 and the guest re-entered, instead of forwarding the exit |
-| `svm_native_db` | L1's `#DB` intercept is cleared when its exception bitmap is copied into the nested VMCB |
+| `svm_cpuid_leaf0_native` | Answers leaf 0 in L0 and re-enters the guest. Leaf 0 never changes, so L1 has nothing to add. |
+| `svm_native_db` | Clears L1's `#DB` intercept when its exception bitmap is copied into the nested VMCB. |
 
-```bash
-echo N > /sys/module/kvm_amd/parameters/svm_cpuid_leaf0_native
-echo N > /sys/module/kvm_amd/parameters/svm_native_db
-```
+Fix the CPUID path alone and VMAware still reports 1/83. The `#DB` path is
+what takes the VBS profiles to 0/83.
 
-Fixing only the CPUID path leaves VMAware at 1/83; the `#DB` path is what takes
-the VBS profiles to 0/83.
+## Traps
 
-## Operational notes
-
-- Repeated hard destroys leave the NTFS volume dirty; the next boot spends
-  minutes in repair and never reaches WinRM. Use `shutdown /s` before a module
-  swap.
-- The hypervisor can still launch with `hypervisorlaunchtype=0` and VBS off in
-  the hive. Renaming `hvix64.exe` and `hvax64.exe` in `C:\Windows\System32` is
-  the only reliable gate.
-- `virsh shutdown` **suspends** this guest. Use `shutdown /s` from inside or
-  `virsh destroy`.
-- `kvm-amd.ko` needs `ccp` loaded first, and `modprobe -r kvm_amd` can drop it:
-  `modprobe ccp` before every `insmod`.
-- A host reboot restores stock KVM; re-`insmod` both `kvm.ko` and `kvm-amd.ko`.
+- A hard destroy leaves the NTFS volume dirty. The next boot spends minutes in
+  repair and never reaches WinRM. Run `shutdown /s` before a module swap.
+- `virsh shutdown` suspends this guest instead of stopping it. Use
+  `shutdown /s` from inside, or `virsh destroy`.
+- `kvm-amd.ko` needs `ccp` loaded first, and `modprobe -r kvm_amd` can drop
+  it. Run `modprobe ccp` before every `insmod`.
+- A host reboot puts stock KVM back. Load `kvm.ko` and `kvm-amd.ko` again.
+- The hypervisor can still start with `hypervisorlaunchtype=0` and VBS off in
+  the hive. Rename `hvix64.exe` and `hvax64.exe` in `C:\Windows\System32` if
+  you need it gone.

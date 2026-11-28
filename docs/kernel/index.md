@@ -21,8 +21,8 @@ during `prepare()`. The main copies of the patches live in `patches/Kernel/`.
 | `amd702.mypatch` | AMD family and model override, plus P-state MSR passthrough. |
 | `intel702.mypatch` | Intel counterpart, plus TSC multiplier recalibration on CPUID exits. |
 
-The kernel patches expose writable module parameters, so a mode change needs
-no reboot and no module reload:
+All of these expose writable module parameters. Write one and the next VMRUN
+picks it up, so a mode change needs no reboot and no module reload.
 
 ```console
 $ cat /sys/module/kvm_amd/parameters/svm_native_cpuid

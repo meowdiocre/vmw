@@ -40,7 +40,7 @@ the L0 patch does not change the guest-visible exception.
 
 The running `7.0.14-277-tkg-eevdf` module contains both changes. Earlier
 checks misread `__fentry__` as the `get_cpl` call and `kvm_rip_read()`'s
-register-availability bit as the quirk test; relocation-aware
+register-availability bit as the quirk test. Relocation-aware
 disassembly shows `kvm_emulate_hypercall` calling
 `__SCT__kvm_x86_get_cpl` and `emulator_fix_hypercall` without the
 instruction-patch helper. The 2026-11-25 clean rebuild produced an
@@ -56,6 +56,6 @@ session:
 VM detections: 1/83
 ```
 
-VBS and HVCI stay on (`VBS=2`, `SecurityServicesRunning=2`); no
-VBS/HVCI change is involved. The timing check was the last one left; it is
-clean now. See [Timing](timing.md).
+VBS and HVCI stay on (`VBS=2`, `SecurityServicesRunning=2`). No VBS/HVCI
+change is involved. The timing check was the last one left, and it's clean
+now. See [Timing](timing.md).

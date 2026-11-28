@@ -24,7 +24,7 @@ The host's 102623-byte Legion 5 DSDT exposes none of them.
 ## Patches
 
 - `patches/QEMU/acpi-baremetal-sleep-states-v11.0.3.patch`:
-  `_S3 {3,3}`, `_S4 {4,4}`, `_S5 {5,5}` matching the host; the PM1
+  `_S3 {3,3}`, `_S4 {4,4}`, `_S5 {5,5}` matching the host. The PM1
   writer accepts SLP_TYP 3 (suspend) and 5 (shutdown).
 - `patches/QEMU/acpi-drop-gpe-acpi0006-v11.0.3.patch`: removes the GPE
   block HID.
@@ -39,7 +39,7 @@ The host's 102623-byte Legion 5 DSDT exposes none of them.
 - `patches/QEMU/acpi-hide-tpm-ppi-v11.0.3.patch`: renames the TPM PPI
   internals.
 
-All seven are applied to `src/v11.0.3`; checksums are tracked in
+All seven are applied to `src/v11.0.3`. Checksums are tracked in
 `patches/checksums.sha256`.
 
 ## Verified result
@@ -53,5 +53,5 @@ VM detections: 1/83
 ===== CONCLUSION: Running on bare metal =====
 ```
 
-The timing check was the last one left; it is clean now. See
+The timing check was the last one left, and it's clean now. See
 [Timing](timing.md).

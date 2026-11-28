@@ -9,9 +9,14 @@
 
 ---
 
-VMW makes a Windows KVM guest from one YAML profile.
+VMW builds a Windows guest on KVM from a single YAML profile.
 
-Only tested on AMD hosts.
+You get a patched kernel, patched QEMU, patched OVMF, and the libvirt
+domain that ties them together. The patches change what the guest can
+learn about the machine it thinks it's running on.
+
+It's a lab for [VMAware](https://github.com/kernelwernel/VMAware) work.
+AMD hosts only.
 
 ```sh
 git clone --single-branch --depth=1 https://github.com/meowdiocre/vmw
@@ -24,6 +29,9 @@ vmw plan windows-lab
 vmw setup windows-lab
 ```
 
+`windows-lab` is a placeholder. Use your own name, and read the profile in
+`configs/` before you run setup.
+
 Everything else is in the [docs](https://meowdiocre.github.io/vmw/).
 
-Based on [AutoVirt](https://github.com/Scrut1ny/AutoVirt). GPL-3.0-or-later.
+Built on [AutoVirt](https://github.com/Scrut1ny/AutoVirt). GPL-3.0-or-later.

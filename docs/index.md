@@ -1,11 +1,11 @@
 # vmw
 
-VMW builds a Windows virtual machine for KVM from a YAML profile. It
-builds a patched Linux kernel, QEMU, and OVMF firmware. It also generates
-the libvirt domain definition for the VM.
+VMW builds a Windows guest on KVM from a YAML profile. A patched kernel,
+patched QEMU, patched OVMF, and the libvirt domain that ties them together.
 
-VMW uses [VMAware](https://github.com/kernelwernel/VMAware) to study how
-guest software identifies a VM from CPU features, firmware tables, and TPM data.
+The point is [VMAware](https://github.com/kernelwernel/VMAware). It shows how
+guest software works out that it's on a VM, using CPU features, firmware
+tables and TPM data.
 
 ## Quickstart
 
@@ -16,29 +16,27 @@ $ pip install -e ".[dev]"
 $ vmw status
 ```
 
-Run `vmw` with no arguments to list commands. You can run the CLI over
-SSH without a graphical session. See [Usage](usage/index.md) for all commands.
+`vmw` on its own lists the commands. The CLI runs fine over SSH, no graphical
+session needed. See [Usage](usage/index.md).
 
 ## Layout
 
-| Section | What it covers |
+| Section | What's in it |
 |---|---|
-| [Usage](usage/index.md) | CLI commands, profiles, and patches |
-| [QEMU](qemu/index.md) | CPU features, ACPI tables, and SMBIOS data |
-| [Firmware](firmware/index.md) | OVMF, the boot logo, and Secure Boot keys |
-| [TPM](tpm/index.md) | TPM identity, firmware tables, and certificates |
-| [Kernel](kernel/index.md) | Kernel patches, build steps, and module checks |
-| [Detection checks](detection/index.md) | One page per documented check or probe |
-| [Operations](operations/index.md) | Starting the VM, connecting to Windows, and manual scripts |
-| [Roadmap](roadmap.md) | Recorded results and what remains to test |
+| [Usage](usage/index.md) | Commands, profiles, patches |
+| [QEMU](qemu/index.md) | CPU features, ACPI tables, SMBIOS |
+| [Firmware](firmware/index.md) | OVMF, boot logo, Secure Boot keys |
+| [TPM](tpm/index.md) | TPM identity, tables, certificates |
+| [Kernel](kernel/index.md) | Patches, build, module checks |
+| [Detection checks](detection/index.md) | One page per check |
+| [Operations](operations/index.md) | Start the guest, connect, manual scripts |
+| [Roadmap](roadmap.md) | Results and what's left |
 
 ## Status
 
-The test environment uses Linux 7.0.14 TKG, QEMU 11.0.3, and a Windows 11
-VM with GPU passthrough and memory integrity (HVCI).
-
-The latest recorded console run reports 0 detections out of 83 checks with
-VBS and HVCI on. See [Roadmap](roadmap.md) for the test results.
+Linux 7.0.14 TKG, QEMU 11.0.3, Windows 11, GPU passthrough, memory integrity
+on. The latest console run reports 0 detections out of 83 with VBS and HVCI
+both running. Numbers are in the [roadmap](roadmap.md).
 
 ## License
 

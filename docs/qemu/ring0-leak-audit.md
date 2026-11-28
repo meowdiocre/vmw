@@ -1,16 +1,18 @@
 # Ring-0 leak audit
 
-VMAware runs at ring 3. Everything it reports is a function of CPUID, timing,
-and user-mode-visible state. A kernel driver can read MSRs, and MSRs are where
-a hypervisor is easiest to spot, because the guest's view of them is
-synthesized rather than fetched. Vanguard's `vgk.sys` is such a driver.
+VMAware runs at ring 3. Everything it reports comes from CPUID, timing, and
+state any user process can read.
 
-"VMAware 0/83" therefore says nothing about this surface. This document
-audits it directly.
+A kernel driver sees more. MSRs are the easy tell, because the guest's view of
+them is made up rather than fetched from the silicon. Vanguard's `vgk.sys` is
+such a driver.
+
+So "VMAware 0/83" says nothing about this surface. Here's what the driver can
+actually read.
 
 ## Method
 
-Two independent measurements, because either alone is misleading.
+Two measurements, because either one alone can mislead.
 
 **Dynamic.** AMD SVM intercepts MSRs through a permission bitmap (MSRPM) that
 KVM allocates with `memset(pm, 0xff, ...)`, so everything starts intercepted,
@@ -72,7 +74,7 @@ but were already safe: they are gated on CPUID bits (`X86_FEATURE_ARCH_CAPABILIT
 the guest already took the `#GP`.
 
 The `#GP` rows are the worse half. A fabricated value is a value that looks
-wrong; an MSR that answers when the silicon would fault is proof of an
+wrong. An MSR that answers when the silicon would fault is proof of an
 emulator, and it needs no knowledge of what the right answer is. `0x11E`
 returning `0xbe702111` is the classic example and has been a KVM fingerprint
 for years.
@@ -97,7 +99,7 @@ static int kvm_get_msr_hw(struct msr_data *msr_info)
 }
 ```
 
-An MSR the CPU implements reads the CPU's value; one it does not implement
+An MSR the CPU implements reads the CPU's value. One it doesn't implement
 takes the `#GP` it takes on bare metal. `host_initiated` accesses (QEMU
 programming the vCPU at creation) keep the old synthesized value, so the
 emulator's own bookkeeping is unchanged.

@@ -10,7 +10,7 @@ the manufacturer when it evaluated
 
 `-smbios file=` takes the SMBIOS **structure table**: the same bytes
 `dmidecode --dump-bin` writes after the entry point. QEMU never reads an
-entry point out of that file; it builds its own from the recorded BCD,
+entry point out of that file. It builds its own from the recorded BCD,
 version and table length (`smbios_entry_add()` and
 `smbios_entry_point_setup()` in `hw/smbios/smbios.c`) and hands it to the
 guest separately from the structures. OVMF's `SmbiosPlatformDxe` installs
