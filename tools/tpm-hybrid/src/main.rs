@@ -19,9 +19,9 @@
 //! See docs/tpm/attestation.md for why a hardware quote cannot cover guest
 //! PCRs.
 
-mod proto;
+mod vocab;
 
-use proto::*;
+use vocab::*;
 use sha2::{Digest, Sha256};
 use std::fs;
 use std::io::{self, Read, Write};
