@@ -61,7 +61,15 @@ Each row is a value the guest could read that no real 5800H would produce.
 | `0x17` | PLATFORM_ID | `0` | **#GP** | Intel-only answers on AMD |
 | `0x1E` | EBL_CR_POWERON | `0` | **#GP** | Intel-only answers on AMD |
 | `0x606` `0x611` `0x639` `0x641` | RAPL | `0` | **#GP** | Intel-only answers on AMD |
+| `0x1A0` | MISC_ENABLE | shadow | **#GP** | Intel-only answers on AMD |
+| `0x1FC` | POWER_CTL | shadow | **#GP** | Intel-only answers on AMD |
+| `0xCE` | PLATFORM_INFO | `MSR_PLATFORM_INFO_CPUID_FAULT` | **#GP** | answered behind a KVM cap that defaults on |
 | `0x0` `0x1` | P5_MC_ADDR/TYPE | `0` | **#GP** | Pentium-only answers on AMD |
+
+`ARCH_CAPABILITIES`, `PERF_CAPABILITIES` and `SMBASE` are in the same family
+but were already safe: they are gated on CPUID bits (`X86_FEATURE_ARCH_CAPABILITIES`,
+`X86_FEATURE_PDCM`) that this CPU does not set, or on `CONFIG_KVM_SMM`, so
+the guest already took the `#GP`.
 
 The `#GP` rows are the worse half. A fabricated value is a value that looks
 wrong; an MSR that answers when the silicon would fault is proof of an

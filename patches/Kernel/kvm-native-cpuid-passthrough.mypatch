@@ -281,7 +281,7 @@ index 521787ad1..e0b917418 100644
  
  	u64 spec_ctrl;
 diff --git a/arch/x86/kvm/x86.c b/arch/x86/kvm/x86.c
-index ccc7b2e34..b1bd00b5b 100644
+index ccc7b2e34..e9753e6e5 100644
 --- a/arch/x86/kvm/x86.c
 +++ b/arch/x86/kvm/x86.c
 @@ -1265,7 +1265,6 @@ int __kvm_set_xcr(struct kvm_vcpu *vcpu, u32 index, u64 xcr)
@@ -472,7 +472,16 @@ index ccc7b2e34..b1bd00b5b 100644
  		msr_info->data = 0;
  		break;
  	case MSR_K7_EVNTSEL0 ... MSR_K7_EVNTSEL3:
-@@ -4455,6 +4520,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+@@ -4408,6 +4473,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 		msr_info->data = vcpu->arch.perf_capabilities;
+ 		break;
+ 	case MSR_IA32_POWER_CTL:
++		if (!msr_info->host_initiated)
++			return kvm_get_msr_hw(msr_info);
+ 		msr_info->data = vcpu->arch.msr_ia32_power_ctl;
+ 		break;
+ 	case MSR_IA32_TSC: {
+@@ -4455,6 +4522,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		 * multiplying by zero otherwise.
  		 */
  	case MSR_EBC_FREQUENCY_ID:
@@ -481,7 +490,16 @@ index ccc7b2e34..b1bd00b5b 100644
  		msr_info->data = 1 << 24;
  		break;
  	case MSR_IA32_APICBASE:
-@@ -4480,6 +4547,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+@@ -4469,6 +4538,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 		msr_info->data = (u64)vcpu->arch.ia32_tsc_adjust_msr;
+ 		break;
+ 	case MSR_IA32_MISC_ENABLE:
++		if (!msr_info->host_initiated)
++			return kvm_get_msr_hw(msr_info);
+ 		msr_info->data = vcpu->arch.ia32_misc_enable_msr;
+ 		break;
+ 	case MSR_IA32_SMBASE:
+@@ -4480,6 +4551,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		msr_info->data = vcpu->arch.smi_count;
  		break;
  	case MSR_IA32_PERF_STATUS:
@@ -490,7 +508,7 @@ index ccc7b2e34..b1bd00b5b 100644
  		/* TSC increment by tick */
  		msr_info->data = 1000ULL;
  		/* CPU multiplier */
-@@ -4573,6 +4642,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+@@ -4573,6 +4646,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		 * type 6, model 8 and higher from exploding due to
  		 * the rdmsr failing.
  		 */
@@ -499,7 +517,7 @@ index ccc7b2e34..b1bd00b5b 100644
  		msr_info->data = 0x20000000;
  		break;
  #ifdef CONFIG_KVM_HYPERV
-@@ -4601,6 +4672,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+@@ -4601,6 +4676,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		 * L2 cache control register 3: 64GB range, 256KB size,
  		 * enabled, latency 0x1, configured
  		 */
@@ -508,7 +526,19 @@ index ccc7b2e34..b1bd00b5b 100644
  		msr_info->data = 0xbe702111;
  		break;
  	case MSR_AMD64_OSVW_ID_LENGTH:
-@@ -4649,7 +4722,13 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+@@ -4614,9 +4691,8 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+ 		msr_info->data = vcpu->arch.osvw.status;
+ 		break;
+ 	case MSR_PLATFORM_INFO:
+-		if (!msr_info->host_initiated &&
+-		    !vcpu->kvm->arch.guest_can_read_msr_platform_info)
+-			return 1;
++		if (!msr_info->host_initiated)
++			return kvm_get_msr_hw(msr_info);
+ 		msr_info->data = vcpu->arch.msr_platform_info;
+ 		break;
+ 	case MSR_MISC_FEATURES_ENABLES:
+@@ -4649,7 +4725,13 @@ int kvm_get_msr_common(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		if (kvm_pmu_is_valid_msr(vcpu, msr_info->index))
  			return kvm_pmu_get_msr(vcpu, msr_info);
  
@@ -523,7 +553,7 @@ index ccc7b2e34..b1bd00b5b 100644
  	}
  	return 0;
  }
-@@ -10069,7 +10148,7 @@ static void kvm_x86_check_cpu_compat(void *ret)
+@@ -10069,7 +10151,7 @@ static void kvm_x86_check_cpu_compat(void *ret)
  
  int kvm_x86_vendor_init(struct kvm_x86_init_ops *ops)
  {
@@ -532,7 +562,7 @@ index ccc7b2e34..b1bd00b5b 100644
  	int r, cpu;
  
  	guard(mutex)(&vendor_module_lock);
-@@ -10107,6 +10186,15 @@ int kvm_x86_vendor_init(struct kvm_x86_init_ops *ops)
+@@ -10107,6 +10189,15 @@ int kvm_x86_vendor_init(struct kvm_x86_init_ops *ops)
  		return -EIO;
  	}
  
@@ -548,7 +578,7 @@ index ccc7b2e34..b1bd00b5b 100644
  	if (boot_cpu_has(X86_FEATURE_SHSTK) || boot_cpu_has(X86_FEATURE_IBT)) {
  		rdmsrq(MSR_IA32_S_CET, kvm_host.s_cet);
  		/*
-@@ -10510,6 +10598,11 @@ EXPORT_SYMBOL_FOR_KVM_INTERNAL(____kvm_emulate_hypercall);
+@@ -10510,6 +10601,11 @@ EXPORT_SYMBOL_FOR_KVM_INTERNAL(____kvm_emulate_hypercall);
  
  int kvm_emulate_hypercall(struct kvm_vcpu *vcpu)
  {
@@ -560,7 +590,7 @@ index ccc7b2e34..b1bd00b5b 100644
  	if (kvm_xen_hypercall_enabled(vcpu->kvm))
  		return kvm_xen_hypercall(vcpu);
  
-@@ -10531,7 +10624,7 @@ static int emulator_fix_hypercall(struct x86_emulate_ctxt *ctxt)
+@@ -10531,7 +10627,7 @@ static int emulator_fix_hypercall(struct x86_emulate_ctxt *ctxt)
  	 * If the quirk is disabled, synthesize a #UD and let the guest pick up
  	 * the pieces.
  	 */
