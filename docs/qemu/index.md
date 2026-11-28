@@ -14,3 +14,4 @@ The build also copies some ACPI and SMBIOS values from the host.
 - [HYPERVISOR_BIT](hypervisor-bit.md): The CPUID hypervisor flag.
 - [HYPERVISOR_STR](hypervisor-string.md): The standard and relocated KVM signature.
 - [POWER_CAPABILITIES](power-capabilities.md): Sleep states reported by Windows.
+- [VBS and HVCI profiles](hvci-profiles.md): Security profiles and how to switch them.
