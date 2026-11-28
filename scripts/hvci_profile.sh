@@ -3,10 +3,23 @@
 #
 #   full        VBS + HVCI + Hyper-V role      Windows runs on an L1 hypervisor
 #   hvci-off    VBS on, HVCI off               still an L1 hypervisor
+#   hyperv      hypervisor on, VBS/HVCI off    Hyper-V root partition without
+#                                              VTL1, so no nested VTL switching
 #   baremetal   everything off                 no L1 hypervisor, CPUID passes
 #                                              straight through to KVM
 #   vbs-off     VBS/HVCI off, role untouched
 #   auto        pick the profile from the live svm_native_cpuid setting
+#
+# `hyperv` exists because VBS is what costs: with VBS on, every CPUID exit
+# takes the nested forwarding path (nested_svm_vmexit -> L1 -> re-execute),
+# which is what blows VMAware's cpuid/fence latency ratio past its 200
+# threshold. Hyper-V without VBS still gives HVBIT=1 and HYPERV_HOST, but
+# there is no VTL1, so CPUID exits take KVM's cheap kvm_emulate_cpuid path.
+#
+# The hypervisor is gated by BOTH the BCD (element 25000020) and the SYSTEM
+# hive (EnableVirtualizationBasedSecurity). 25000020 = 0 alone is not enough:
+# a guest with VBS still enabled in the hive launches the hypervisor and spins
+# in VTL switching with no network. This script now owns both.
 #
 # The guest profile and the CPUID mode are two halves of one story and are
 # kept in step here:
@@ -34,7 +47,7 @@
 # The BitLocker volume uses a clear-key VMK, so no passphrase is needed.
 set -euo pipefail
 
-PROFILE=${1:?usage: $0 full|hvci-off|baremetal|vbs-off|auto [domain]}
+PROFILE=${1:?usage: $0 full|hvci-off|hyperv|baremetal|vbs-off|auto [domain]}
 DOMAIN=${2:-aptwannabe}
 CPUID_PARAM=/sys/module/kvm_amd/parameters/svm_native_cpuid
 
@@ -53,10 +66,11 @@ MAP=b3
 MNT=/mnt/n3
 
 case "$PROFILE" in
-  full)      VBS=1; HVCI=1; KG=1; NOHV=0 ;;
-  hvci-off)  VBS=1; HVCI=0; KG=1; NOHV=0 ;;
-  baremetal) VBS=0; HVCI=0; KG=0; NOHV=1 ;;
-  vbs-off)   VBS=0; HVCI=0; KG=0; NOHV=0 ;;
+  full)      VBS=1; HVCI=1; KG=1; NOHV=0; BCD_HV=1 ;;
+  hvci-off)  VBS=1; HVCI=0; KG=1; NOHV=0; BCD_HV=1 ;;
+  hyperv)    VBS=0; HVCI=0; KG=0; NOHV=0; BCD_HV=1 ;;
+  baremetal) VBS=0; HVCI=0; KG=0; NOHV=1; BCD_HV=0 ;;
+  vbs-off)   VBS=0; HVCI=0; KG=0; NOHV=0; BCD_HV= ;;
   *) echo "unknown profile: $PROFILE" >&2; exit 2 ;;
 esac
 
@@ -64,6 +78,7 @@ esac
 [[ -f $DISK ]] || { echo "missing $DISK" >&2; exit 1; }
 
 cleanup() {
+  umount /mnt/esp 2>/dev/null || true
   umount "$MNT" 2>/dev/null || true
   cryptsetup close "$MAP" 2>/dev/null || true
   qemu-nbd --disconnect "$NBD" >/dev/null 2>&1 || true
@@ -132,6 +147,36 @@ rm -f "$MNT/Windows/System32/config/SYSTEM.LOG1" "$MNT/Windows/System32/config/S
 sync
 rm -f /tmp/SYSTEM.profile /tmp/SYSTEM.profile.out
 
+# The hypervisor is gated by the BCD as well as the hive. Element 25000020 is
+# hypervisorlaunchtype (0 = Off, 1 = Auto) and lives on the ESP, not on the
+# Windows volume.
+if [[ -n ${BCD_HV:-} ]]; then
+  mkdir -p /mnt/esp
+  mount -o rw "${NBD}p1" /mnt/esp
+  cp /mnt/esp/EFI/Microsoft/Boot/BCD "/tmp/BCD.bak.$$" 2>/dev/null || true
+  BCD_HV="$BCD_HV" /usr/bin/python3 - <<'PY'
+import os, hivex
+want = int(os.environ["BCD_HV"]).to_bytes(8, "little")
+path = '/mnt/esp/EFI/Microsoft/Boot/BCD'
+h = hivex.Hivex(path, write=True)
+REG_BINARY = 3
+hits = [0]
+def walk(node):
+    for c in h.node_children(node):
+        if h.node_name(c) == 'Elements':
+            kids = {h.node_name(x): x for x in h.node_children(c)}
+            if '25000020' in kids:
+                h.node_set_value(kids['25000020'],
+                                 {'key': 'Element', 't': REG_BINARY, 'value': want})
+                hits[0] += 1
+        walk(c)
+walk(h.root())
+h.commit(path)
+print("  hypervisorlaunchtype =", os.environ["BCD_HV"], "on", hits[0], "entries")
+PY
+  umount /mnt/esp
+fi
+
 cleanup
 trap - EXIT
 
@@ -139,9 +184,9 @@ trap - EXIT
 # role alone, so whether an L1 hypervisor is running is decided by the BCD and
 # not by anything this script can see; it does not touch the parameter.
 case "$PROFILE" in
-  full|hvci-off) WANT_CPUID=N ;;
-  baremetal)     WANT_CPUID=Y ;;
-  *)             WANT_CPUID= ;;
+  full|hvci-off|hyperv) WANT_CPUID=N ;;
+  baremetal)            WANT_CPUID=Y ;;
+  *)                    WANT_CPUID= ;;
 esac
 if [[ -n ${WANT_CPUID:-} ]]; then
   if [[ -w $CPUID_PARAM ]]; then
