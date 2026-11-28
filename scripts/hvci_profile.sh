@@ -136,6 +136,22 @@ rm -f "$MNT/Windows/System32/config/SYSTEM.LOG1" "$MNT/Windows/System32/config/S
 sync
 rm -f /tmp/SYSTEM.profile /tmp/SYSTEM.profile.out
 
+# Neither the BCD element nor the hive is enough. Measured 2026-11-29: with
+# hypervisorlaunchtype=0 on every entry and VBS=0, HVCI=0, KeyGuard=0 in the
+# live control set, the guest still executed VMRUN, because the loader picks
+# hvix64.exe up regardless. Renaming the two binaries is the only gate that
+# holds, and it is why a baremetal boot has to be prepared offline.
+for f in hvix64 hvax64; do
+  if [[ $NOHV -eq 1 ]]; then
+    [[ -f "$MNT/Windows/System32/$f.exe" ]] &&
+      mv "$MNT/Windows/System32/$f.exe" "$MNT/Windows/System32/$f.exe.off"
+  else
+    [[ -f "$MNT/Windows/System32/$f.exe.off" ]] &&
+      mv "$MNT/Windows/System32/$f.exe.off" "$MNT/Windows/System32/$f.exe"
+  fi
+done
+echo "  hypervisor binaries: $(ls "$MNT/Windows/System32"/hv*64.exe* 2>/dev/null | xargs -r -n1 basename | tr '\n' ' ')"
+
 # The hypervisor is gated by the BCD as well as the hive. Element 25000020 is
 # hypervisorlaunchtype (0 = Off, 1 = Auto) and lives on the ESP, not on the
 # Windows volume.
