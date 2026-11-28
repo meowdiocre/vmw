@@ -35,8 +35,13 @@ One boot, `kvm_msr` with no filter:
 
 The busiest are `EFER` (120,947), `TSC` (15,135), `APIC_BASE` (13,991) and
 `MCG_CAP` (1,364). During `DriverEntry` itself the count is **zero**: `vgk`
-touches no MSR at all before returning `0xC0000365`, so none of this is the
-current refusal. It is what a driver *could* use.
+reads no *intercepted* MSR before returning `0xC0000365`, so none of this is
+the current refusal. It is what a driver *could* use.
+
+Intercepted is the whole caveat. `APERF` and `MPERF` are deliberately passed
+straight to hardware (`svm_disable_intercept_for_msr` in `svm.c`), so a read
+of either never appears in `kvm_msr`. Neither does `RDTSC`, or `CPUID` once
+`svm_native_cpuid=Y`. The trace proves absence of exits, not absence of reads.
 
 ## Leaks found
 
