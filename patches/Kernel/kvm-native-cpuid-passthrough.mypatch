@@ -43,10 +43,10 @@ index 6f74e2b27..250c87936 100644
  
  	return (data & mask) == 0;
 diff --git a/arch/x86/kvm/svm/svm.c b/arch/x86/kvm/svm/svm.c
-index cb0a89da9..cf3918d95 100644
+index cb0a89da9..695d9725b 100644
 --- a/arch/x86/kvm/svm/svm.c
 +++ b/arch/x86/kvm/svm/svm.c
-@@ -129,6 +129,17 @@ module_param(pause_filter_count_shrink, ushort, 0444);
+@@ -129,6 +129,30 @@ module_param(pause_filter_count_shrink, ushort, 0444);
  static unsigned short pause_filter_count_max = KVM_SVM_DEFAULT_PLE_WINDOW_MAX;
  module_param(pause_filter_count_max, ushort, 0444);
  
@@ -61,10 +61,23 @@ index cb0a89da9..cf3918d95 100644
 +module_param(svm_native_cpuid, bool, 0644);
 +MODULE_PARM_DESC(svm_native_cpuid, "Clear the CPUID intercept for native CPUID passthrough");
 +
++/*
++ * CPU-generation override.  Only the family and model fields of leaves 1 and
++ * 0x80000001 are rewritten; every other leaf and every other bit still comes
++ * from the hardware, so this tests whether a consumer is looking at the CPU
++ * identity without disturbing the rest of the CPUID surface.
++ */
++static uint svm_cpuid_fam __read_mostly;
++static uint svm_cpuid_mod __read_mostly;
++module_param_named(svm_cpuid_fam, svm_cpuid_fam, uint, 0644);
++module_param_named(svm_cpuid_mod, svm_cpuid_mod, uint, 0644);
++MODULE_PARM_DESC(svm_cpuid_fam, "Override CPUID family on leaves 1/0x80000001 (0 = hardware)");
++MODULE_PARM_DESC(svm_cpuid_mod, "Override CPUID model on leaves 1/0x80000001 (0 = hardware)");
++
  /*
   * Use nested page tables by default.  Note, NPT may get forced off by
   * svm_hardware_setup() if it's unsupported by hardware or the host kernel.
-@@ -815,10 +826,24 @@ static void svm_recalc_msr_intercepts(struct kvm_vcpu *vcpu)
+@@ -815,10 +839,24 @@ static void svm_recalc_msr_intercepts(struct kvm_vcpu *vcpu)
  	svm_set_intercept_for_msr(vcpu, MSR_IA32_SYSENTER_ESP, MSR_TYPE_RW,
  				  guest_cpuid_is_intel_compatible(vcpu));
  
@@ -93,7 +106,7 @@ index cb0a89da9..cf3918d95 100644
  
  	if (kvm_cpu_cap_has(X86_FEATURE_SHSTK)) {
  		bool shstk_enabled = guest_cpu_cap_has(vcpu, X86_FEATURE_SHSTK);
-@@ -1069,13 +1094,22 @@ static void init_vmcb(struct kvm_vcpu *vcpu, bool init_event)
+@@ -1069,13 +1107,22 @@ static void init_vmcb(struct kvm_vcpu *vcpu, bool init_event)
  	svm_set_intercept(svm, INTERCEPT_CR4_WRITE);
  	svm_set_intercept(svm, INTERCEPT_CR8_WRITE);
  
@@ -118,7 +131,7 @@ index cb0a89da9..cf3918d95 100644
  	/*
  	 * Guest access to VMware backdoor ports could legitimately
  	 * trigger #GP because of TSS I/O permission bitmap.
-@@ -1092,25 +1126,33 @@ static void init_vmcb(struct kvm_vcpu *vcpu, bool init_event)
+@@ -1092,25 +1139,33 @@ static void init_vmcb(struct kvm_vcpu *vcpu, bool init_event)
  		svm_set_intercept(svm, INTERCEPT_SMI);
  
  	svm_set_intercept(svm, INTERCEPT_SELECTIVE_CR0);
@@ -126,7 +139,7 @@ index cb0a89da9..cf3918d95 100644
 -	svm_set_intercept(svm, INTERCEPT_CPUID);
 -	svm_set_intercept(svm, INTERCEPT_INVD);
 +	svm_clr_intercept(svm, INTERCEPT_RDPMC);	/* native PMU */
-+	if (svm_native_cpuid)
++	if (svm_native_cpuid && !svm_cpuid_fam && !svm_cpuid_mod)
 +		svm_clr_intercept(svm, INTERCEPT_CPUID);	/* native CPUID */
 +	else
 +		svm_set_intercept(svm, INTERCEPT_CPUID);
@@ -164,7 +177,7 @@ index cb0a89da9..cf3918d95 100644
  	svm_set_intercept(svm, INTERCEPT_RSM);
  
  	if (!kvm_mwait_in_guest(vcpu->kvm)) {
-@@ -2800,11 +2842,25 @@ static int svm_get_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+@@ -2800,11 +2855,25 @@ static int svm_get_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		msr_info->data = lbrv ? svm->vmcb->save.last_excp_to : 0;
  		break;
  	case MSR_VM_HSAVE_PA:
@@ -190,7 +203,7 @@ index cb0a89da9..cf3918d95 100644
  	case MSR_IA32_SPEC_CTRL:
  		if (!msr_info->host_initiated &&
  		    !guest_has_spec_ctrl_msr(vcpu))
-@@ -2826,6 +2882,10 @@ static int svm_get_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+@@ -2826,6 +2895,10 @@ static int svm_get_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  
  		int family, model;
  
@@ -201,7 +214,7 @@ index cb0a89da9..cf3918d95 100644
  		family = guest_cpuid_family(vcpu);
  		model  = guest_cpuid_model(vcpu);
  
-@@ -2840,6 +2900,9 @@ static int svm_get_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
+@@ -2840,6 +2913,9 @@ static int svm_get_msr(struct kvm_vcpu *vcpu, struct msr_data *msr_info)
  		}
  		break;
  	case MSR_AMD64_DE_CFG:
@@ -211,7 +224,7 @@ index cb0a89da9..cf3918d95 100644
  		msr_info->data = svm->msr_decfg;
  		break;
  	default:
-@@ -3119,15 +3182,32 @@ static int svm_set_msr(struct kvm_vcpu *vcpu, struct msr_data *msr)
+@@ -3119,15 +3195,32 @@ static int svm_set_msr(struct kvm_vcpu *vcpu, struct msr_data *msr)
  	case MSR_VM_CR:
  		return svm_set_vm_cr(vcpu, data);
  	case MSR_VM_IGNNE:
@@ -247,7 +260,56 @@ index cb0a89da9..cf3918d95 100644
  			return 1;
  
  		svm->msr_decfg = data;
-@@ -4380,6 +4460,18 @@ static __no_kcsan fastpath_t svm_vcpu_run(struct kvm_vcpu *vcpu, u64 run_flags)
+@@ -3266,6 +3359,39 @@ static int vmmcall_interception(struct kvm_vcpu *vcpu)
+ 	return kvm_emulate_hypercall(vcpu);
+ }
+ 
++static int svm_cpuid_override_interception(struct kvm_vcpu *vcpu)
++{
++	u32 leaf, sub, a, b, c, d, eax;
++
++	if (!svm_cpuid_fam && !svm_cpuid_mod)
++		return kvm_emulate_cpuid(vcpu);
++
++	leaf = kvm_register_read(vcpu, VCPU_REGS_RAX);
++	sub  = kvm_register_read(vcpu, VCPU_REGS_RCX);
++	cpuid_count(leaf, sub, &a, &b, &c, &d);
++
++	if (leaf == 0x1 || leaf == 0x80000001) {
++		eax = a;
++		if (svm_cpuid_fam) {
++			eax &= ~0x0ff00f00u;			/* base + ext family */
++			eax |= (svm_cpuid_fam & 0xfu) << 8;
++			eax |= ((svm_cpuid_fam >> 4) & 0xffu) << 20;
++		}
++		if (svm_cpuid_mod) {
++			eax &= ~0x000f00f0u;			/* base + ext model */
++			eax |= (svm_cpuid_mod & 0xfu) << 4;
++			eax |= ((svm_cpuid_mod >> 4) & 0xfu) << 16;
++		}
++		a = eax;
++	}
++
++	kvm_register_write(vcpu, VCPU_REGS_RAX, a);
++	kvm_register_write(vcpu, VCPU_REGS_RBX, b);
++	kvm_register_write(vcpu, VCPU_REGS_RCX, c);
++	kvm_register_write(vcpu, VCPU_REGS_RDX, d);
++	return kvm_skip_emulated_instruction(vcpu);
++}
++
+ static int (*const svm_exit_handlers[])(struct kvm_vcpu *vcpu) = {
+ 	[SVM_EXIT_READ_CR0]			= cr_interception,
+ 	[SVM_EXIT_READ_CR3]			= cr_interception,
+@@ -3304,7 +3430,7 @@ static int (*const svm_exit_handlers[])(struct kvm_vcpu *vcpu) = {
+ 	[SVM_EXIT_SMI]				= smi_interception,
+ 	[SVM_EXIT_VINTR]			= interrupt_window_interception,
+ 	[SVM_EXIT_RDPMC]			= kvm_emulate_rdpmc,
+-	[SVM_EXIT_CPUID]			= kvm_emulate_cpuid,
++	[SVM_EXIT_CPUID]			= svm_cpuid_override_interception,
+ 	[SVM_EXIT_IRET]                         = iret_interception,
+ 	[SVM_EXIT_INVD]                         = kvm_emulate_invd,
+ 	[SVM_EXIT_PAUSE]			= pause_interception,
+@@ -4380,6 +4506,24 @@ static __no_kcsan fastpath_t svm_vcpu_run(struct kvm_vcpu *vcpu, u64 run_flags)
  	struct vcpu_svm *svm = to_svm(vcpu);
  	bool spec_ctrl_intercepted = msr_write_intercepted(vcpu, MSR_IA32_SPEC_CTRL);
  
@@ -257,8 +319,14 @@ index cb0a89da9..cf3918d95 100644
 +	 * lives in the VMCB control area and is read on every VMRUN, so
 +	 * applying it here makes the change take effect on all vCPUs
 +	 * without a reboot and without reloading the module.
++	 *
++	 * This only reaches vmcb01 (svm_clr_intercept() is hardcoded to it).
++	 * Clearing the nested VMCB as well was tried and hangs the guest at
++	 * boot: the guest's own hypervisor needs to intercept CPUID for the
++	 * partitions it runs, so CPUID genuinely must keep exiting whenever
++	 * VBS is active.
 +	 */
-+	if (svm_native_cpuid)
++	if (svm_native_cpuid && !svm_cpuid_fam && !svm_cpuid_mod)
 +		svm_clr_intercept(svm, INTERCEPT_CPUID);
 +	else
 +		svm_set_intercept(svm, INTERCEPT_CPUID);
